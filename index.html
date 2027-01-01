@@ -166,64 +166,89 @@ Pengguna bertanggung jawab atas legalitas materi yang diunggah. Hasil AI wajib d
 <p>Created and owned by Sultan Shaladin.</p>
 </footer>
 
+
 <script>
 const API_URL = "https://ai-drama-api.sultanshaladin2k.workers.dev/";
+
 const scriptFile = document.getElementById("scriptFile");
 const scriptText = document.getElementById("scriptText");
 const audioInput = document.getElementById("audio");
+
 let characterCount = 0;
 
+// Upload naskah TXT
 scriptFile.addEventListener("change", async () => {
   const file = scriptFile.files[0];
   if (!file) return;
+
   document.getElementById("scriptName").textContent = file.name;
   scriptText.value = await file.text();
 });
 
+// Upload audio
 audioInput.addEventListener("change", () => {
   const files = [...audioInput.files];
+
   document.getElementById("audioName").textContent =
-    files.length ? files.length + " file audio dipilih: " +
-    files.map(f => f.name).join(", ") : "";
+    files.length
+      ? files.length + " file audio dipilih: " +
+        files.map(f => f.name).join(", ")
+      : "";
 });
 
+// Tambah karakter
 function addCharacter() {
   characterCount++;
-  const id = characterCount;
+
   const item = document.createElement("div");
   item.className = "card";
   item.style.marginTop = "12px";
+
   item.innerHTML = `
     <div class="character">
       <div class="avatar">👤</div>
       <div class="character-info">
-        <strong>Karakter ${id}</strong>
+        <strong>Karakter ${characterCount}</strong>
         <small>Profil karakter</small>
       </div>
     </div>
+
     <div class="character-fields">
-      <input type="text" class="char-name" placeholder="Nama karakter">
-      <input type="text" class="char-look" placeholder="Wajah, rambut, usia visual, pakaian">
-      <textarea class="char-personality" placeholder="Sifat dan kepribadian karakter" style="min-height:75px"></textarea>
-    </div>`;
+      <input type="text" class="char-name"
+        placeholder="Nama karakter">
+
+      <input type="text" class="char-look"
+        placeholder="Wajah, rambut, usia visual, pakaian">
+
+      <textarea class="char-personality"
+        placeholder="Sifat dan kepribadian karakter"
+        style="min-height:75px"></textarea>
+    </div>
+  `;
+
   document.getElementById("characters").appendChild(item);
 }
 
 addCharacter();
 
+// Fungsi utama analisis drama
 async function startProduction() {
-  const script = scriptText.value.trim();
   const status = document.getElementById("status");
   const button = document.getElementById("produceBtn");
   const resultBox = document.getElementById("result");
   const resultSection = document.getElementById("resultSection");
 
+  const script = scriptText.value.trim();
+
   if (!script) {
-    status.textContent = "Silakan pilih file TXT atau tempel naskah terlebih dahulu.";
+    status.textContent =
+      "Silakan pilih file TXT atau tempel naskah terlebih dahulu.";
     return;
   }
 
-  const characters = [...document.querySelectorAll("#characters .card")].map(card => ({
+  const characters = [
+    ...document.querySelectorAll("#characters .card")
+  ].map(card => ({
     name: card.querySelector(".char-name").value,
     appearance: card.querySelector(".char-look").value,
     personality: card.querySelector(".char-personality").value
@@ -239,12 +264,16 @@ async function startProduction() {
   button.disabled = true;
   button.textContent = "✦ SEDANG MENGANALISIS...";
   status.textContent = "Menghubungkan ke Gemini. Mohon tunggu...";
-  resultSection.style.display = "none";
+
+  resultBox.textContent = "";
+  resultSection.style.display = "block";
 
   try {
     const response = await fetch(API_URL, {
       method: "POST",
-      headers: {"Content-Type": "application/json"},
+      headers: {
+        "Content-Type": "application/json"
+      },
       body: JSON.stringify({
         script,
         characters,
@@ -252,20 +281,68 @@ async function startProduction() {
       })
     });
 
-    const data = await response.json();
+    const rawResponse = await response.text();
 
-    if (!response.ok || data.status !== "success") {
-      throw new Error(data.details || data.error || "Permintaan gagal.");
+    console.log("HTTP STATUS:", response.status);
+    console.log("RESPONSE LENGTH:", rawResponse.length);
+
+    let data;
+
+    try {
+      data = JSON.parse(rawResponse);
+    } catch (parseError) {
+      throw new Error(
+        "Respons server bukan JSON: " +
+        rawResponse.slice(0, 300)
+      );
     }
 
+    if (!response.ok || data.status !== "success") {
+      throw new Error(
+        data.details || data.error || "Permintaan gagal."
+      );
+    }
+
+    if (
+      typeof data.analysis !== "string" ||
+      !data.analysis.trim()
+    ) {
+      throw new Error("Hasil analisis Gemini kosong.");
+    }
+
+    // Tampilkan hasil Gemini ke halaman
     resultBox.textContent = data.analysis;
+
+    resultBox.style.display = "block";
     resultSection.style.display = "block";
-    status.textContent = "Analisis naskah berhasil diselesaikan oleh Gemini.";
-    resultSection.scrollIntoView({behavior:"smooth"});
+
+    console.log(
+      "HASIL BERHASIL DITAMPILKAN:",
+      resultBox.textContent.length,
+      "karakter"
+    );
+
+    status.textContent =
+      "Analisis Gemini berhasil! " +
+      resultBox.textContent.length +
+      " karakter ditampilkan.";
+
+    resultSection.scrollIntoView({
+      behavior: "smooth",
+      block: "start"
+    });
 
   } catch (error) {
-    status.textContent = "Gagal: " + error.message +
-      " Periksa koneksi dan konfigurasi Worker.";
+    console.error("PRODUCTION ERROR:", error);
+
+    resultBox.textContent =
+      "ANALISIS GAGAL\n\n" + error.message;
+
+    resultSection.style.display = "block";
+
+    status.textContent =
+      "Gagal: " + error.message;
+
   } finally {
     button.disabled = false;
     button.textContent = "✦ MULAI ANALISIS DRAMA";

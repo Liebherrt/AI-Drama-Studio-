@@ -44,13 +44,20 @@ textarea{min-height:150px;resize:vertical;line-height:1.6}
 .add{width:100%;margin-top:13px}
 .produce{width:100%;padding:16px;font-size:15px;margin-top:8px}
 .status{color:#999;font-size:12px;text-align:center;margin-top:13px;line-height:1.7}
-.result{display:block;white-space:pre-wrap;overflow-wrap:anywhere;color:#ddd;font-size:13px;line-height:1.8}
-.result h3{color:#d8ad62}
+.result{display:grid;gap:12px;color:#ddd;font-size:13px;line-height:1.8}
+.result-panel{background:#101116;border:1px solid #33303a;border-left:3px solid #b68a49;border-radius:10px;padding:15px;overflow-wrap:anywhere}
+.result-panel h4{color:#e3c18a;font-size:14px;margin:0 0 10px}
+.result-panel p{margin:5px 0;white-space:pre-wrap}
+.result-panel .result-content{white-space:pre-wrap;overflow-wrap:anywhere}
+.result-empty{color:#999;text-align:center;padding:20px}
+.result-top{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px}
+.result-top span{font-size:11px;color:#d8ad62;border:1px solid #66502d;padding:5px 9px;border-radius:20px}
 footer{text-align:center;color:#666;font-size:11px;padding:25px;border-top:1px solid #25262d}
 @media(max-width:500px){h1{font-size:25px}.grid{grid-template-columns:1fr}.card{padding:14px}}
 </style>
 </head>
 <body>
+
 <header>
   <div class="logo">AI DRAMA <span>STUDIO</span></div>
   <div class="tag">AI PRODUCTION</div>
@@ -137,7 +144,10 @@ footer{text-align:center;color:#666;font-size:11px;padding:25px;border-top:1px s
 <section class="section" id="resultSection" style="display:none">
 <div class="section-title">04 — Hasil Analisis Gemini</div>
 <div class="card">
-  <h3 style="color:#d8ad62;margin-top:0">Rancangan Produksi Drama</h3>
+  <div class="result-top">
+    <h3 style="color:#d8ad62;margin:0">Rancangan Produksi Drama</h3>
+    <span>AI ANALYSIS</span>
+  </div>
   <div id="result" class="result"></div>
 </div>
 </section>
@@ -166,7 +176,6 @@ Pengguna bertanggung jawab atas legalitas materi yang diunggah. Hasil AI wajib d
 <p>Created and owned by Sultan Shaladin.</p>
 </footer>
 
-
 <script>
 const API_URL = "https://ai-drama-api.sultanshaladin2k.workers.dev/";
 
@@ -176,7 +185,6 @@ const audioInput = document.getElementById("audio");
 
 let characterCount = 0;
 
-// Upload naskah TXT
 scriptFile.addEventListener("change", async () => {
   const file = scriptFile.files[0];
   if (!file) return;
@@ -185,7 +193,6 @@ scriptFile.addEventListener("change", async () => {
   scriptText.value = await file.text();
 });
 
-// Upload audio
 audioInput.addEventListener("change", () => {
   const files = [...audioInput.files];
 
@@ -196,7 +203,6 @@ audioInput.addEventListener("change", () => {
       : "";
 });
 
-// Tambah karakter
 function addCharacter() {
   characterCount++;
 
@@ -212,17 +218,10 @@ function addCharacter() {
         <small>Profil karakter</small>
       </div>
     </div>
-
     <div class="character-fields">
-      <input type="text" class="char-name"
-        placeholder="Nama karakter">
-
-      <input type="text" class="char-look"
-        placeholder="Wajah, rambut, usia visual, pakaian">
-
-      <textarea class="char-personality"
-        placeholder="Sifat dan kepribadian karakter"
-        style="min-height:75px"></textarea>
+      <input type="text" class="char-name" placeholder="Nama karakter">
+      <input type="text" class="char-look" placeholder="Wajah, rambut, usia visual, pakaian">
+      <textarea class="char-personality" placeholder="Sifat dan kepribadian karakter" style="min-height:75px"></textarea>
     </div>
   `;
 
@@ -231,11 +230,84 @@ function addCharacter() {
 
 addCharacter();
 
+// Mengubah hasil teks Gemini menjadi panel storyboard
+function renderStoryboard(content) {
+  const resultBox = document.getElementById("result");
+  resultBox.replaceChildren();
+
+  const lines = content.split(/\r?\n/);
+  let currentPanel = null;
+  let currentContent = null;
+
+  function createPanel(title) {
+    const panel = document.createElement("div");
+    panel.className = "result-panel";
+
+    const heading = document.createElement("h4");
+    heading.textContent = title;
+
+    const body = document.createElement("div");
+    body.className = "result-content";
+
+    panel.appendChild(heading);
+    panel.appendChild(body);
+    resultBox.appendChild(panel);
+
+    currentPanel = panel;
+    currentContent = body;
+  }
+
+  function addText(line) {
+    if (!currentPanel) {
+      createPanel("Ringkasan Analisis");
+    }
+
+    const paragraph = document.createElement("p");
+    paragraph.textContent = line;
+    currentContent.appendChild(paragraph);
+  }
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+
+    if (!trimmed) {
+      if (currentContent) {
+        const spacer = document.createElement("div");
+        spacer.style.height = "5px";
+        currentContent.appendChild(spacer);
+      }
+      continue;
+    }
+
+    const headingMatch = trimmed.match(
+      /^(#{1,4}\s+.+|(?:BAGIAN|ADEGAN|SCENE|SHOT)\s*(?:\d+)?\s*[:—-]?.*)$/i
+    );
+
+    if (headingMatch) {
+      createPanel(trimmed.replace(/^#{1,4}\s*/, ""));
+      continue;
+    }
+
+    if (/^\*\*.+\*\*$/.test(trimmed)) {
+      createPanel(trimmed.replace(/^\*\*|\*\*$/g, ""));
+      continue;
+    }
+
+    addText(line);
+  }
+
+  if (!resultBox.children.length) {
+    const empty = document.createElement("div");
+    empty.className = "result-empty";
+    empty.textContent = "Tidak ada isi analisis yang dapat ditampilkan.";
+    resultBox.appendChild(empty);
+  }
+}
+
 // Fungsi utama analisis drama
 async function startProduction() {
   const status = document.getElementById("status");
   const button = document.getElementById("produceBtn");
-  const resultBox = document.getElementById("result");
   const resultSection = document.getElementById("resultSection");
 
   const script = scriptText.value.trim();
@@ -265,7 +337,7 @@ async function startProduction() {
   button.textContent = "✦ SEDANG MENGANALISIS...";
   status.textContent = "Menghubungkan ke Gemini. Mohon tunggu...";
 
-  resultBox.textContent = "";
+  document.getElementById("result").replaceChildren();
   resultSection.style.display = "block";
 
   try {
@@ -310,22 +382,10 @@ async function startProduction() {
       throw new Error("Hasil analisis Gemini kosong.");
     }
 
-    // Tampilkan hasil Gemini ke halaman
-    resultBox.textContent = data.analysis;
-
-    resultBox.style.display = "block";
-    resultSection.style.display = "block";
-
-    console.log(
-      "HASIL BERHASIL DITAMPILKAN:",
-      resultBox.textContent.length,
-      "karakter"
-    );
+    renderStoryboard(data.analysis);
 
     status.textContent =
-      "Analisis Gemini berhasil! " +
-      resultBox.textContent.length +
-      " karakter ditampilkan.";
+      "Analisis Gemini berhasil! Storyboard sudah ditampilkan.";
 
     resultSection.scrollIntoView({
       behavior: "smooth",
@@ -335,13 +395,24 @@ async function startProduction() {
   } catch (error) {
     console.error("PRODUCTION ERROR:", error);
 
-    resultBox.textContent =
-      "ANALISIS GAGAL\n\n" + error.message;
+    const resultBox = document.getElementById("result");
+    resultBox.replaceChildren();
+
+    const errorPanel = document.createElement("div");
+    errorPanel.className = "result-panel";
+
+    const errorTitle = document.createElement("h4");
+    errorTitle.textContent = "ANALISIS GAGAL";
+
+    const errorText = document.createElement("p");
+    errorText.textContent = error.message;
+
+    errorPanel.appendChild(errorTitle);
+    errorPanel.appendChild(errorText);
+    resultBox.appendChild(errorPanel);
 
     resultSection.style.display = "block";
-
-    status.textContent =
-      "Gagal: " + error.message;
+    status.textContent = "Gagal: " + error.message;
 
   } finally {
     button.disabled = false;

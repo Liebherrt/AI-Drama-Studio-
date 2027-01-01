@@ -1,0 +1,177 @@
+
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AI Drama Studio</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#0b0c10;color:#f5f5f5;font-family:Arial,sans-serif}
+header{height:70px;padding:0 22px;border-bottom:1px solid #25262d;display:flex;align-items:center;justify-content:space-between;background:#101116}
+.logo{font-size:21px;font-weight:800;letter-spacing:-.7px}
+.logo span{color:#d8ad62}
+.tag{font-size:11px;color:#d8ad62;border:1px solid #66502d;padding:7px 10px;border-radius:20px}
+main{max-width:1050px;margin:auto;padding:26px 18px 60px}
+.hero{padding:26px 0 20px}
+.eyebrow{color:#d8ad62;font-size:11px;letter-spacing:2px;font-weight:bold}
+h1{font-size:30px;margin:12px 0 8px}
+.sub{color:#92939c;font-size:14px;line-height:1.6}
+.section{margin-top:24px}
+.section-title{font-size:16px;font-weight:bold;margin-bottom:13px}
+.card{background:#14151c;border:1px solid #292a33;border-radius:14px;padding:17px;margin-bottom:14px}
+.upload{border:1px dashed #55515a;border-radius:11px;padding:22px 12px;text-align:center;background:#101116}
+.upload-icon{font-size:27px;margin-bottom:8px}
+.upload strong{font-size:14px}
+.upload p{font-size:12px;color:#858691;margin:7px 0 12px}
+input[type=file]{display:none}
+.upload label{display:inline-block;background:#28242a;color:#e5c28b;padding:9px 14px;border-radius:7px;font-size:12px;cursor:pointer}
+.file-name{font-size:12px;color:#b7d7ad;margin-top:10px;overflow-wrap:anywhere}
+.field{margin-top:15px}
+.field label{display:block;font-size:12px;color:#aaa;margin-bottom:8px}
+input[type=text],select{width:100%;background:#0e0f14;color:white;border:1px solid #33343e;border-radius:8px;padding:12px;font-size:14px;outline:none}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.btn{border:0;border-radius:9px;padding:12px 16px;font-weight:bold;cursor:pointer}
+.btn-gold{background:linear-gradient(110deg,#b68a49,#e3c18a);color:#17130e}
+.btn-dark{background:#252630;color:#ddd}
+.character{display:flex;align-items:center;gap:12px}
+.avatar{width:43px;height:43px;border-radius:50%;background:#29232b;display:grid;place-items:center;font-size:21px}
+.character-info{flex:1}
+.character-info strong{font-size:13px}
+.character-info small{display:block;color:#858691;margin-top:4px}
+.add{width:100%;margin-top:13px}
+.produce{width:100%;padding:16px;font-size:15px;margin-top:8px}
+.status{color:#999;font-size:12px;text-align:center;margin-top:13px;line-height:1.6}
+footer{text-align:center;color:#666;font-size:11px;padding:25px;border-top:1px solid #25262d}
+@media(max-width:500px){h1{font-size:25px}.grid{grid-template-columns:1fr}.card{padding:14px}}
+</style>
+</head>
+<body>
+<header>
+  <div class="logo">AI DRAMA <span>STUDIO</span></div>
+  <div class="tag">AI PRODUCTION</div>
+</header>
+
+<main>
+<section class="hero">
+  <div class="eyebrow">YOUR AI FILM PRODUCTION WORKSPACE</div>
+  <h1>Wujudkan Drama<br>Menjadi Film Animasi.</h1>
+  <div class="sub">Masukkan naskah dan dubbing. Biarkan AI membantu merancang karakter, adegan, dan produksi film animasi 3D.</div>
+</section>
+
+<section class="section">
+  <div class="section-title">01 — Materi Drama</div>
+  <div class="card">
+    <div class="upload">
+      <div class="upload-icon">📄</div>
+      <strong>Upload Naskah Drama</strong>
+      <p>Format PDF, DOCX, atau TXT</p>
+      <label for="script">Pilih Naskah</label>
+      <input id="script" type="file" accept=".pdf,.doc,.docx,.txt">
+      <div id="scriptName" class="file-name"></div>
+    </div>
+    <div class="upload" style="margin-top:12px">
+      <div class="upload-icon">🎙️</div>
+      <strong>Upload File Dubbing</strong>
+      <p>Pilih satu atau beberapa rekaman dialog</p>
+      <label for="audio">Pilih Audio</label>
+      <input id="audio" type="file" accept="audio/*" multiple>
+      <div id="audioName" class="file-name"></div>
+    </div>
+  </div>
+</section>
+
+<section class="section">
+  <div class="section-title">02 — Pengaturan Karakter</div>
+  <div class="card">
+    <div id="characters">
+      <div class="character">
+        <div class="avatar">👤</div>
+        <div class="character-info">
+          <strong>Karakter Utama</strong>
+          <small>Belum dikonfigurasi</small>
+        </div>
+      </div>
+    </div>
+    <button class="btn btn-dark add" onclick="addCharacter()">＋ Tambah Karakter</button>
+  </div>
+</section>
+
+<section class="section">
+  <div class="section-title">03 — Pengaturan Produksi</div>
+  <div class="card">
+    <div class="field">
+      <label>Gaya Visual</label>
+      <select id="style">
+        <option>3D Animated Family Film</option>
+        <option>3D Cinematic Realistic</option>
+        <option>Stylized 3D Animation</option>
+      </select>
+    </div>
+    <div class="grid">
+      <div class="field">
+        <label>Format Video</label>
+        <select><option>16:9 Landscape</option></select>
+      </div>
+      <div class="field">
+        <label>Durasi</label>
+        <select><option>Mengikuti durasi dubbing</option></select>
+      </div>
+    </div>
+    <div class="field">
+      <label>Musik dan Efek Suara</label>
+      <select>
+        <option>Rekomendasi AI otomatis</option>
+        <option>Musik saja</option>
+        <option>Tanpa musik tambahan</option>
+      </select>
+    </div>
+  </div>
+</section>
+
+<section class="section">
+  <button class="btn btn-gold produce" onclick="startProduction()">✦ MULAI PRODUKSI DRAMA</button>
+  <div class="status" id="status">Studio siap menerima materi produksi.<br>Mesin AI akan dihubungkan pada tahap integrasi berikutnya.</div>
+</section>
+</main>
+
+<footer>AI DRAMA STUDIO · YOUR STORY, CREATED WITH AI</footer>
+
+<script>
+const scriptInput=document.getElementById('script');
+const audioInput=document.getElementById('audio');
+
+scriptInput.addEventListener('change',()=>{
+ document.getElementById('scriptName').textContent=
+ scriptInput.files[0]?.name||'';
+});
+
+audioInput.addEventListener('change',()=>{
+ const files=[...audioInput.files];
+ document.getElementById('audioName').textContent=
+ files.length ? files.length+' file audio dipilih: '+files.map(f=>f.name).join(', ') : '';
+});
+
+let characterCount=1;
+
+function addCharacter(){
+ characterCount++;
+ const item=document.createElement('div');
+ item.className='character';
+ item.style.marginTop='15px';
+ item.innerHTML=`
+ <div class="avatar">👤</div>
+ <div class="character-info">
+ <strong>Karakter ${characterCount}</strong>
+ <small>Belum dikonfigurasi</small>
+ </div>`;
+ document.getElementById('characters').appendChild(item);
+}
+
+function startProduction(){
+ document.getElementById('status').textContent=
+ 'Silakan lengkapi naskah dan file dubbing. Integrasi mesin produksi AI sedang dalam tahap pembangunan.';
+}
+</script>
+</body>
+</html>

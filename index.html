@@ -1092,35 +1092,58 @@ async function buildProductionOrder(){
  if(!driveAudioRecords.length){status.textContent='Hubungkan Google Drive dan muat folder dubbing terlebih dahulu.';return;}
  const script=scriptText.value.trim();if(!script){status.textContent='Naskah asli belum tersedia.';return;}
  const saved=readCheckpoint();
+ const scriptId=scriptCheckpointId(script);
+ if(!activeCheckpoint||activeCheckpoint.scriptId!==scriptId){
+  activeCheckpoint=saved&&saved.scriptId===scriptId?saved:{version:1,scriptId,records:{},matching:{},updatedAt:new Date().toISOString()};
+ }
  const transcriptRecords=driveAudioRecords.map(item=>{
-  const key=audioRecordKey(item);return saved?.records?.[key];
+  const key=audioRecordKey(item);return activeCheckpoint?.records?.[key];
  }).filter(x=>x&&!x.error&&x.transcript);
  if(!transcriptRecords.length){status.textContent='Belum ada transkrip audio yang berhasil. Jalankan transkripsi dahulu.';return;}
- const confirmText='Gemini akan menyusun urutan berdasarkan naskah untuk '+transcriptRecords.length+' transkrip yang sudah tersimpan. Audio tidak dikirim ulang. Lanjutkan?';
+ const batchSize=30,totalBatches=Math.ceil(transcriptRecords.length/batchSize);
+ const batchInputs=Array.from({length:totalBatches},(_,i)=>transcriptRecords.slice(i*batchSize,(i+1)*batchSize).map(x=>({fileName:x.fileName,characterFolder:x.characterFolder,transcript:x.transcript})));
+ const signature=stableHash(scriptId+'|'+JSON.stringify(batchInputs.map(batch=>batch.map(x=>[x.fileName,x.characterFolder,x.transcript]))));
+ if(!activeCheckpoint.productionOrder||activeCheckpoint.productionOrder.signature!==signature){
+  activeCheckpoint.productionOrder={signature,batches:{},updatedAt:new Date().toISOString()};
+ }
+ const orderState=activeCheckpoint.productionOrder;
+ const completed=Object.keys(orderState.batches||{}).filter(k=>Array.isArray(orderState.batches[k]?.items)).length;
+ const confirmText='Gemini menyusun urutan '+transcriptRecords.length+' transkrip. Batch tersimpan: '+completed+'/'+totalBatches+'. Hanya batch yang belum selesai yang dikirim. Audio tidak ditranskripsi ulang. Lanjutkan?';
  if(!confirm(confirmText))return;
- const btn=document.querySelector('#finalFilmSection button[onclick="buildProductionOrder()"]');btn.disabled=true;
+ const btn=document.querySelector('#finalFilmSection button[onclick="buildProductionOrder()"]');
+ if(btn)btn.disabled=true;
  productionOrderItems=[];
  try{
-  for(let start=0;start<transcriptRecords.length;start+=30){
-   const batch=transcriptRecords.slice(start,start+30).map(x=>({fileName:x.fileName,characterFolder:x.characterFolder,transcript:x.transcript}));
-   status.textContent='Menyusun urutan dialog: batch '+(Math.floor(start/30)+1)+' / '+Math.ceil(transcriptRecords.length/30)+'...';
-   const data=await callWorker({action:'order-transcripts',script,transcripts:batch});
-   if(!Array.isArray(data.items))throw new Error('Worker tidak mengembalikan daftar urutan dialog.');
+  for(let i=0;i<totalBatches;i++){
+   const key=String(i);
+   if(Array.isArray(orderState.batches[key]?.items)){
+    productionOrderItems.push(...orderState.batches[key].items);
+    continue;
+   }
+   status.textContent='Menyusun urutan dialog: batch '+(i+1)+' / '+totalBatches+'...';
+   const data=await callWorkerResilient({action:'order-transcripts',script,transcripts:batchInputs[i]},'urutan dialog batch '+(i+1));
+   if(!Array.isArray(data.items))throw new Error('Worker tidak mengembalikan daftar urutan dialog pada batch '+(i+1)+'.');
+   orderState.batches[key]={items:data.items,completedAt:new Date().toISOString()};
+   orderState.updatedAt=new Date().toISOString();
+   activeCheckpoint.productionOrder=orderState;
+   saveCheckpoint();
    productionOrderItems.push(...data.items);
+   status.textContent='Batch '+(i+1)+'/'+totalBatches+' tersimpan otomatis. Melanjutkan...';
   }
   const scriptForOrder=scriptText.value.trim();
   const scriptPos=x=>{const q=String(x.matchedQuote||'').trim();const pos=q?scriptForOrder.indexOf(q):-1;return pos<0?Number.MAX_SAFE_INTEGER:pos;};
-  productionOrderItems.sort((a,b)=>a.sceneNumber-b.sceneNumber||scriptPos(a)-scriptPos(b)||a.dialogueOrder-b.dialogueOrder);
+  productionOrderItems.sort((a,b)=>(Number(a.sceneNumber)||99)-(Number(b.sceneNumber)||99)||scriptPos(a)-scriptPos(b)||(Number(a.dialogueOrder)||0)-(Number(b.dialogueOrder)||0));
   const matched=productionOrderItems.filter(x=>x.status==='matched'&&x.sceneNumber>=1&&x.sceneNumber<=5);
   const unmatched=productionOrderItems.length-matched.length;
   const counts=FINAL_SCENES.map((s,i)=>matched.filter(x=>x.sceneNumber===i+1).length);
   const box=document.getElementById('orderSummary');box.replaceChildren();
   const panel=document.createElement('div');panel.className='result-panel';const h=document.createElement('h4');h.textContent='Hasil urutan dialog';panel.appendChild(h);
-  const p=document.createElement('p');p.textContent='Transkrip dianalisis: '+transcriptRecords.length+'\nDialog cocok dalam 5 adegan: '+matched.length+'\nBelum cocok/di luar lima adegan: '+unmatched+'\n\n'+counts.map((n,i)=>'Adegan '+(i+1)+': '+n+' rekaman').join('\n');panel.appendChild(p);box.appendChild(panel);
-  status.textContent='Urutan selesai. Periksa jumlah rekaman per adegan sebelum ekspor. Audio yang belum cocok tidak dimasukkan.';
+  const p=document.createElement('p');p.textContent='Transkrip dianalisis: '+transcriptRecords.length+'\\nBatch tersimpan: '+totalBatches+'/'+totalBatches+'\\nDialog cocok dalam 5 adegan: '+matched.length+'\\nBelum cocok/di luar lima adegan: '+unmatched+'\\n\\n'+counts.map((n,i)=>'Adegan '+(i+1)+': '+n+' rekaman').join('\\n');panel.appendChild(p);box.appendChild(panel);
+  status.textContent='Urutan selesai dan checkpoint tersimpan. Jika halaman terputus, batch yang selesai tidak perlu dikirim ulang.';
   updateAssemblyReady();
- }catch(error){status.textContent='Gagal menyusun urutan: '+error.message;}
- finally{btn.disabled=false;}
+ }catch(error){
+  status.textContent='Proses berhenti: '+error.message+'. Batch yang sudah selesai tetap tersimpan; jalankan kembali untuk melanjutkan dari batch berikutnya.';
+ }finally{if(btn)btn.disabled=false;}
 }
 async function loadFFmpeg(){
  if(ffmpegInstance)return ffmpegInstance;

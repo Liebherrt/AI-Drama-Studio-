@@ -108,7 +108,7 @@ footer{text-align:center;color:#666;font-size:11px;padding:25px;border-top:1px s
 <section class="section" id="transcriptionSection">
 <div class="section-title">03 — Transkripsi & Pencocokan Dialog</div>
 <div class="card">
-<div class="muted">Setelah 159 audio berhasil dimuat dari Google Drive dan naskah tersedia, jalankan uji transkripsi. Audio dikirim satu per satu ke Gemini melalui Worker. Hasilnya kemudian dicocokkan dengan naskah asli dalam batch maksimal 30 rekaman.</div>
+<div class="muted">Setelah 159 audio berhasil dimuat dari Google Drive dan naskah tersedia, jalankan uji transkripsi. Audio dikirim satu per satu ke Gemini melalui Worker. Hasil setiap audio dan laporan pencocokan disimpan otomatis di browser agar proses dapat dilanjutkan setelah terputus. Pencocokan dilakukan dalam batch maksimal 30 rekaman.</div>
 <label style="display:flex;align-items:center;gap:9px;margin-top:14px;color:#e3c18a;font-size:13px"><input id="testOneAudio" type="checkbox" checked style="width:17px;height:17px"> Mode uji aman: proses 1 audio pertama saja</label>
 <button id="transcribeBtn" class="btn btn-gold" type="button" style="width:100%;margin-top:14px" onclick="startAudioTranscription()">🎙️ TRANSKRIPSI & COCOKKAN AUDIO</button>
 <div id="transcriptionStatus" class="status">Menunggu naskah dan inventaris audio.</div>
@@ -253,6 +253,7 @@ async function handleDrivePicker(data){
   document.getElementById("driveFiles").textContent=audioFiles.map(item=>item.character+" / "+item.name).join("\n");
   driveMessage("Berhasil mengambil "+transfer.files.length+" file audio ke browser. Memeriksa durasi...");
   await buildAudioInventory();
+  restoreTranscriptionCheckpoint();
   driveMessage("Berhasil mengambil "+transfer.files.length+" file. Inventaris audio selesai dibuat.");
  }catch(error){console.error("GOOGLE DRIVE ERROR:",error);driveMessage("Gagal mengambil audio: "+error.message);}
 }
@@ -373,6 +374,8 @@ window.addEventListener("load",()=>{
 let audioTranscripts = [];
 let matchingReports = [];
 let transcriptionRunning = false;
+const CHECKPOINT_KEY = "aiDramaStudioTranscriptionCheckpointV1";
+let activeCheckpoint = null;
 
 function fileToBase64(file){
  return new Promise((resolve,reject)=>{
@@ -389,14 +392,26 @@ async function callWorker(payload){
  if(!response.ok||data.status!=="success")throw new Error(data.details||data.error||("HTTP "+response.status));
  return data;
 }
-function showTranscriptionProgress(message){
- document.getElementById("transcriptionProgress").textContent=message;
+function showTranscriptionProgress(message){document.getElementById("transcriptionProgress").textContent=message;}
+function stableHash(value){let h=2166136261;for(let i=0;i<value.length;i++){h^=value.charCodeAt(i);h=Math.imul(h,16777619);}return (h>>>0).toString(16);}
+function scriptCheckpointId(script){return stableHash(script.length+"|"+script.slice(0,500)+"|"+script.slice(-500));}
+function audioRecordKey(item){return stableHash([item.character||"",item.name||item.file?.name||"",item.file?.size||0].join("|"));}
+function readCheckpoint(){
+ try{const raw=localStorage.getItem(CHECKPOINT_KEY);return raw?JSON.parse(raw):null;}catch(error){console.warn("Checkpoint tidak dapat dibaca:",error);return null;}
+}
+function saveCheckpoint(){
+ if(!activeCheckpoint)return;
+ activeCheckpoint.updatedAt=new Date().toISOString();
+ try{localStorage.setItem(CHECKPOINT_KEY,JSON.stringify(activeCheckpoint));}
+ catch(error){
+  document.getElementById("transcriptionStatus").textContent="Peringatan: penyimpanan otomatis browser gagal (ruang penyimpanan penuh). Unduh laporan secara berkala. "+error.message;
+ }
 }
 function renderTranscriptionResults(){
  const box=document.getElementById("transcriptionResults");box.replaceChildren();
  audioTranscripts.forEach((item,index)=>{
   const panel=document.createElement("div");panel.className="transcript-item"+(item.error?" transcript-error":"");
-  const title=document.createElement("strong");title.textContent=(index+1)+". "+item.character+" / "+item.fileName;
+  const title=document.createElement("strong");title.textContent=(index+1)+". "+(item.characterFolder||item.character||"Tanpa folder")+" / "+item.fileName;
   const body=document.createElement("div");body.style.whiteSpace="pre-wrap";body.textContent=item.error?"GAGAL: "+item.error:item.transcript;
   panel.append(title,body);box.appendChild(panel);
  });
@@ -407,58 +422,100 @@ function renderTranscriptionResults(){
   panel.append(heading,body);box.appendChild(panel);
  });
 }
+function restoreTranscriptionCheckpoint(){
+ const script=scriptText.value.trim();
+ if(!script||!driveAudioRecords.length)return;
+ const scriptId=scriptCheckpointId(script);
+ const saved=readCheckpoint();
+ if(!saved||saved.scriptId!==scriptId){
+  activeCheckpoint={version:1,scriptId,records:{},matching:{},updatedAt:new Date().toISOString()};
+  audioTranscripts=[];matchingReports=[];
+  renderTranscriptionResults();
+  showTranscriptionProgress("Belum ada checkpoint untuk naskah ini. Hasil baru akan disimpan otomatis per audio.");
+  return;
+ }
+ activeCheckpoint=saved;
+ const restored=[];
+ for(const item of driveAudioRecords){
+  const key=audioRecordKey(item),record=saved.records?.[key];
+  if(record)restored.push(record);
+ }
+ audioTranscripts=restored;
+ matchingReports=Object.values(saved.matching||{}).map(x=>x.report).filter(Boolean);
+ renderTranscriptionResults();
+ const ok=restored.filter(x=>!x.error&&x.transcript).length;
+ showTranscriptionProgress("Checkpoint dipulihkan: "+ok+" audio berhasil tersimpan, "+restored.filter(x=>x.error).length+" gagal tersimpan. Audio yang belum selesai dapat dilanjutkan.");
+ document.getElementById("transcriptionStatus").textContent="Checkpoint ditemukan. Hasil sebelumnya dipulihkan dari penyimpanan browser.";
+ if(restored.length)document.getElementById("downloadTranscriptBtn").style.display="block";
+}
 async function startAudioTranscription(){
  if(transcriptionRunning)return;
  const script=scriptText.value.trim();
  if(!script){document.getElementById("transcriptionStatus").textContent="Masukkan atau upload naskah asli terlebih dahulu.";return;}
  if(!driveAudioRecords.length){document.getElementById("transcriptionStatus").textContent="Belum ada audio Google Drive di sesi browser. Hubungkan Drive dan muat folder dubbing terlebih dahulu.";return;}
- const testOne=document.getElementById("testOneAudio").checked;
- const recordsToProcess=testOne?driveAudioRecords.slice(0,1):driveAudioRecords;
- const oversized=recordsToProcess.filter(x=>x.file.size>13*1024*1024);
- if(oversized.length){
-  document.getElementById("transcriptionStatus").textContent="Ada "+oversized.length+" file lebih besar dari sekitar 13 MB. Proses dihentikan agar tidak gagal berulang. Kompres atau pecah file tersebut terlebih dahulu.";
-  return;
+ const scriptId=scriptCheckpointId(script);
+ if(!activeCheckpoint||activeCheckpoint.scriptId!==scriptId){
+  const saved=readCheckpoint();
+  activeCheckpoint=saved&&saved.scriptId===scriptId?saved:{version:1,scriptId,records:{},matching:{},updatedAt:new Date().toISOString()};
  }
- const confirmed=window.confirm("Mulai transkripsi "+recordsToProcess.length+" file audio? File akan dikirim satu per satu ke Gemini. Penggunaan API dapat menghabiskan kuota gratis atau menimbulkan biaya jika kuota berbayar aktif. Disarankan uji dengan satu file terlebih dahulu.");
+ const testOne=document.getElementById("testOneAudio").checked;
+ const selectedRecords=testOne?driveAudioRecords.slice(0,1):driveAudioRecords;
+ const oversized=selectedRecords.filter(x=>x.file.size>13*1024*1024&&!activeCheckpoint.records?.[audioRecordKey(x)]);
+ if(oversized.length){document.getElementById("transcriptionStatus").textContent="Ada "+oversized.length+" file lebih besar dari sekitar 13 MB yang belum diproses. Proses dihentikan agar tidak gagal berulang.";return;}
+ const pending=selectedRecords.filter(item=>{
+  const saved=activeCheckpoint.records?.[audioRecordKey(item)];
+  return !saved||saved.error||!saved.transcript;
+ });
+ const completed=selectedRecords.length-pending.length;
+ const confirmed=window.confirm("Lanjutkan transkripsi?\n\nTotal dalam pilihan: "+selectedRecords.length+" audio\nSudah tersimpan berhasil: "+completed+"\nBelum selesai/perlu dicoba ulang: "+pending.length+"\n\nHasil setiap audio akan disimpan otomatis di browser. Jika proses terputus, hubungkan kembali Drive dan lanjutkan. Penggunaan API Gemini tetap dapat menghabiskan kuota atau menimbulkan biaya.");
  if(!confirmed)return;
  transcriptionRunning=true;
  const button=document.getElementById("transcribeBtn");button.disabled=true;button.textContent="SEDANG MEMPROSES...";
- document.getElementById("transcriptionStatus").textContent="Memulai transkripsi. Jangan tutup halaman ini.";
+ document.getElementById("transcriptionStatus").textContent="Melanjutkan transkripsi. Hasil disimpan otomatis setelah setiap audio.";
  document.getElementById("downloadTranscriptBtn").style.display="none";
- audioTranscripts=[];matchingReports=[];
  try{
-  for(let i=0;i<recordsToProcess.length;i++){
-   const item=recordsToProcess[i];
-   showTranscriptionProgress("Transkripsi audio "+(i+1)+" / "+recordsToProcess.length+": "+item.name);
+  for(let i=0;i<pending.length;i++){
+   const item=pending[i],key=audioRecordKey(item);
+   showTranscriptionProgress("Transkripsi audio tersisa "+(i+1)+" / "+pending.length+": "+item.name);
+   let record;
    try{
     const base64=await fileToBase64(item.file);
     const data=await callWorker({action:"transcribe-audio",audioBase64:base64,mimeType:item.file.type||"audio/mp4",fileName:item.name,characterFolder:item.character});
-    audioTranscripts.push({fileName:item.name,characterFolder:item.character,transcript:data.transcript,model:data.model});
-   }catch(error){
-    audioTranscripts.push({fileName:item.name,characterFolder:item.character,error:error.message,transcript:""});
-   }
-   document.getElementById("transcriptionStatus").textContent="Transkripsi selesai: "+(i+1)+" / "+recordsToProcess.length+" file. Berhasil "+audioTranscripts.filter(x=>!x.error).length+", gagal "+audioTranscripts.filter(x=>x.error).length+".";
-   if((i+1)%5===0||i+1===recordsToProcess.length)renderTranscriptionResults();
+    record={key,fileName:item.name,characterFolder:item.character,transcript:data.transcript,model:data.model};
+   }catch(error){record={key,fileName:item.name,characterFolder:item.character,error:error.message,transcript:""};}
+   activeCheckpoint.records[key]=record;
+   saveCheckpoint();
+   audioTranscripts=driveAudioRecords.map(x=>activeCheckpoint.records[audioRecordKey(x)]).filter(Boolean);
+   document.getElementById("transcriptionStatus").textContent="Transkripsi berjalan: "+(completed+i+1)+" / "+selectedRecords.length+" dalam pilihan. Berhasil "+audioTranscripts.filter(x=>!x.error&&x.transcript).length+", gagal "+audioTranscripts.filter(x=>x.error).length+". Checkpoint tersimpan.";
+   renderTranscriptionResults();
+   document.getElementById("downloadTranscriptBtn").style.display="block";
   }
-  const valid=audioTranscripts.filter(x=>!x.error&&x.transcript);
-  if(!valid.length)throw new Error("Tidak ada transkripsi yang berhasil. Periksa model Gemini, kuota API, dan format audio.");
-  document.getElementById("transcriptionStatus").textContent="Transkripsi selesai. Mencocokkan "+valid.length+" hasil dengan naskah...";
+  const valid=driveAudioRecords.map(x=>activeCheckpoint.records[audioRecordKey(x)]).filter(x=>x&&!x.error&&x.transcript);
+  if(!valid.length)throw new Error("Belum ada transkripsi yang berhasil. Periksa model Gemini, kuota API, dan format audio.");
+  document.getElementById("transcriptionStatus").textContent="Transkripsi tersimpan. Memeriksa laporan pencocokan dialog...";
   for(let start=0;start<valid.length;start+=30){
    const batch=valid.slice(start,start+30).map(x=>({fileName:x.fileName,characterFolder:x.characterFolder,transcript:x.transcript}));
-   showTranscriptionProgress("Pencocokan batch "+(Math.floor(start/30)+1)+" / "+Math.ceil(valid.length/30)+" ("+batch.length+" rekaman)");
+   const batchKey=stableHash(scriptId+"|"+valid.slice(start,start+30).map(x=>x.key).join("|"));
+   if(activeCheckpoint.matching?.[batchKey]?.report)continue;
+   showTranscriptionProgress("Pencocokan batch "+(Math.floor(start/30)+1)+" / "+Math.ceil(valid.length/30)+" (maksimal 30 rekaman)");
    const data=await callWorker({action:"match-transcripts",script,transcripts:batch});
-   matchingReports.push(data.matchingReport);
-   renderTranscriptionResults();
+   activeCheckpoint.matching[batchKey]={report:data.matchingReport,files:batch.map(x=>x.fileName)};
+   saveCheckpoint();
   }
-  document.getElementById("transcriptionStatus").textContent="Selesai. "+valid.length+" audio berhasil ditranskripsikan; "+(audioTranscripts.length-valid.length)+" gagal. Laporan pencocokan tersedia di bawah.";
+  matchingReports=Object.values(activeCheckpoint.matching||{}).map(x=>x.report).filter(Boolean);
+  audioTranscripts=driveAudioRecords.map(x=>activeCheckpoint.records[audioRecordKey(x)]).filter(Boolean);
+  renderTranscriptionResults();
+  document.getElementById("transcriptionStatus").textContent="Selesai untuk audio yang berhasil diproses. "+valid.length+" transkrip berhasil tersimpan; "+audioTranscripts.filter(x=>x.error).length+" gagal. Checkpoint tersimpan di browser.";
   document.getElementById("downloadTranscriptBtn").style.display="block";
  }catch(error){
   console.error("TRANSCRIPTION ERROR:",error);
-  document.getElementById("transcriptionStatus").textContent="Proses berhenti: "+error.message+" Hasil transkripsi yang sudah selesai tetap tersedia di halaman ini.";
+  audioTranscripts=driveAudioRecords.map(x=>activeCheckpoint.records[audioRecordKey(x)]).filter(Boolean);
+  matchingReports=Object.values(activeCheckpoint.matching||{}).map(x=>x.report).filter(Boolean);
   renderTranscriptionResults();
+  document.getElementById("transcriptionStatus").textContent="Proses berhenti: "+error.message+" Hasil yang sudah selesai tetap tersimpan. Anda dapat menghubungkan Drive lagi lalu menekan tombol untuk melanjutkan.";
   if(audioTranscripts.length)document.getElementById("downloadTranscriptBtn").style.display="block";
  }finally{
-  transcriptionRunning=false;button.disabled=false;button.textContent="🎙️ TRANSKRIPSI & COCOKKAN AUDIO";
+  transcriptionRunning=false;button.disabled=false;button.textContent="🎙️ LANJUTKAN / TRANSKRIPSI AUDIO";
  }
 }
 function downloadTranscriptReport(){

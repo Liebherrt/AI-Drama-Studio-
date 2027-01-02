@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>AI Drama Studio V12 — Gemini Flow + FFmpeg Final</title>
+<title>AI Drama Studio V13 — Group-Specific Character Profiles + Final Film</title>
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 <script src="https://apis.google.com/js/api.js" async defer></script>
 <style>
@@ -71,7 +71,7 @@ footer{text-align:center;color:#666;font-size:11px;padding:25px;border-top:1px s
 </style>
 </head>
 <body>
-<header><div class="logo">AI DRAMA <span>STUDIO</span></div><div class="tag">AI PRODUCTION</div></header>
+<header><div class="logo">AI DRAMA <span>STUDIO</span></div><div class="tag">AI PRODUCTION V13</div></header>
 <main>
 <section class="hero">
 <div class="eyebrow">YOUR AI FILM PRODUCTION WORKSPACE</div>
@@ -368,9 +368,13 @@ async function generateCharacterProfiles(){
   const data=await callWorkerResilient({
    action:"extract-characters",
    script,
+   characterFolder:folder,
    transcripts:records
   },"profil karakter "+folder);
 
+  if(data.characterFolder && data.characterFolder!==folder){
+   throw new Error("Worker mengembalikan kelompok yang berbeda ("+data.characterFolder+"). Hasil tidak disimpan.");
+  }
   if(!Array.isArray(data.characters)||!data.characters.length){
    throw new Error("Gemini tidak mengembalikan profil untuk kelompok "+folder+".");
   }
@@ -378,6 +382,8 @@ async function generateCharacterProfiles(){
   // Save this role's result immediately; previous role results remain untouched.
   activeCheckpoint.characterProfiles[groupKey]={
    folder,
+   scopeVersion:2,
+   model:data.model||"",
    characters:data.characters,
    transcriptCount:records.length,
    savedAt:new Date().toISOString()
@@ -393,7 +399,7 @@ async function generateCharacterProfiles(){
   document.getElementById("characters").scrollIntoView({behavior:"smooth",block:"start"});
  }catch(error){
   status.textContent="Gagal membuat profil kelompok "+folder+": "+error.message+
-   " Hasil kelompok sebelumnya tetap tersimpan. Tekan tombol lagi setelah kendala selesai.";
+   " Profil kelompok sebelumnya tetap tersimpan dan tidak diubah. Jangan ulangi terus-menerus; periksa pesan ini sebelum mencoba lagi.";
   console.error("CHARACTER PROFILE ERROR:",error);
  }finally{
   transcriptionRunning=false;

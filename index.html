@@ -141,6 +141,19 @@ footer{text-align:center;color:#666;font-size:11px;padding:25px;border-top:1px s
 <div class="field"><label>Musik dan Efek Suara</label><select id="music"><option>Rekomendasi AI otomatis</option><option>Musik saja</option><option>Tanpa musik tambahan</option></select></div>
 </div>
 </section>
+
+<section class="section" id="geminiCharacter3dSection">
+<div class="section-title">06 — Gemini: Desain Karakter 3D dari Foto</div>
+<div class="card">
+<p class="muted">Pilih folder Foto Karakter pada bagian MagicHour terlebih dahulu. Gemini akan mengolah foto terpilih menjadi lembar referensi desain karakter 3D empat sudut untuk acuan pemodelan Blender. Proses ini membuat gambar referensi, bukan file mesh 3D/rig.</p>
+<div class="field"><label>Foto pemeran dari folder Google Drive</label><select id="geminiCharacterPhoto"><option value="">Muat folder Foto Karakter terlebih dahulu</option></select></div>
+<div class="field"><label>Nama karakter (opsional)</label><input id="geminiCharacterName" type="text" placeholder="Contoh: Ahmad Raka"></div>
+<div class="field"><label>Arahan desain</label><textarea id="geminiCharacterPrompt" style="min-height:90px">Ubah subjek foto menjadi karakter 3D film animasi keluarga berkualitas tinggi. Pertahankan identitas wajah, bentuk mata, hidung, rahang, warna kulit, usia visual, dan ciri khas orang pada foto. Buat satu lembar character turnaround bersih dengan empat tampilan full-body yang sama persis: depan, samping kiri, belakang, dan tampilan 3/4. Proporsi tubuh natural dan ramping, pakaian sopan sesuai foto, pose A-pose netral, pencahayaan studio, latar polos, tanpa tulisan, tanpa karakter tambahan. Konsistensi desain mutlak di semua tampilan.</textarea></div>
+<button id="geminiCharacterBtn" class="btn btn-gold" type="button" style="width:100%;margin-top:12px" onclick="generateGeminiCharacterSheet()">✦ BUAT REFERENSI KARAKTER 3D</button>
+<div id="geminiCharacterStatus" class="status">Menunggu foto karakter.</div>
+<div id="geminiCharacterResult" style="margin-top:12px"></div>
+</div>
+</section>
 <section class="section" id="magicHourSection">
 <div class="section-title">06 — Produksi Adegan Pilihan dengan MagicHour</div>
 <div class="card">
@@ -1078,6 +1091,30 @@ function refreshScenePrompts(){
   if(field)field.value=scenePromptText(scene,i);
  });
 }
+
+async function generateGeminiCharacterSheet(){
+ const status=document.getElementById("geminiCharacterStatus");
+ const resultBox=document.getElementById("geminiCharacterResult");
+ const selected=document.getElementById("geminiCharacterPhoto").value;
+ const photo=driveCharacterImages[Number(selected)];
+ if(selected===""||!photo?.blob){status.textContent="Pilih foto karakter dari folder Google Drive terlebih dahulu.";return;}
+ const button=document.getElementById("geminiCharacterBtn");
+ button.disabled=true;resultBox.replaceChildren();status.textContent="Mengirim foto ke Gemini untuk membuat lembar referensi empat sudut...";
+ try{
+  const dataUrl=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result||""));reader.onerror=()=>reject(new Error("Foto gagal dibaca."));reader.readAsDataURL(photo.blob);});
+  const base64=dataUrl.split(",")[1]||"";
+  const prompt=document.getElementById("geminiCharacterPrompt").value.trim();
+  const characterName=document.getElementById("geminiCharacterName").value.trim()||photo.character||photo.name;
+  const data=await callWorkerResilient({action:"gemini-character-sheet",imageBase64:base64,mimeType:photo.blob.type||"image/jpeg",fileName:photo.name,characterName,prompt},"desain karakter 3D "+characterName);
+  const imagePart=data.image;
+  if(!imagePart?.data)throw new Error("Gemini tidak mengembalikan gambar referensi.");
+  const image=document.createElement("img");image.alt="Referensi karakter 3D "+characterName;image.src="data:"+imagePart.mimeType+";base64,"+imagePart.data;image.style.cssText="display:block;width:100%;border-radius:10px;border:1px solid #514b54";
+  const download=document.createElement("a");download.href=image.src;download.download="referensi-3D-"+characterName.replace(/[^a-z0-9_-]+/gi,"-")+".png";download.textContent="⬇ Unduh lembar referensi karakter";download.style.cssText="display:block;color:#e3c18a;font-weight:bold;text-align:center;padding:12px";
+  resultBox.append(image,download);status.textContent="Referensi karakter berhasil dibuat oleh "+data.model+". Simpan gambar ini sebagai acuan pemodelan Blender; ini belum berupa mesh 3D.";
+ }catch(error){status.textContent="Gagal membuat referensi karakter: "+error.message;}
+ finally{button.disabled=false;}
+}
+
 function renderFinalSceneInputs(){
  const prompts=document.getElementById('scenePromptCards');
  const videos=document.getElementById('sceneVideoInputs');

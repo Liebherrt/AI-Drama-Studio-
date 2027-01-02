@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>AI Drama Studio V14 — Automatic Transcript Batching + Group-Specific Character Profiles + Final Film</title>
+<title>AI Drama Studio V15 — Automatic Transcript Batching + Group-Specific Character Profiles + Final Film</title>
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 <script src="https://apis.google.com/js/api.js" async defer></script>
 <style>
@@ -71,7 +71,7 @@ footer{text-align:center;color:#666;font-size:11px;padding:25px;border-top:1px s
 </style>
 </head>
 <body>
-<header><div class="logo">AI DRAMA <span>STUDIO</span></div><div class="tag">AI PRODUCTION V14</div></header>
+<header><div class="logo">AI DRAMA <span>STUDIO</span></div><div class="tag">AI PRODUCTION V15</div></header>
 <main>
 <section class="hero">
 <div class="eyebrow">YOUR AI FILM PRODUCTION WORKSPACE</div>
@@ -544,7 +544,7 @@ async function magicCall(payload){
  try{
   const response=await fetch(API_URL,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload),signal:controller.signal});
   const raw=await response.text();let data;try{data=JSON.parse(raw);}catch{throw new Error("Worker memberi respons bukan JSON: "+raw.slice(0,250));}
-  if(!response.ok||data.status!=="success")throw new Error(data.details||data.error||("HTTP "+response.status));
+  if(!response.ok||data.status!=="success")throw new Error(data.error||data.details||("HTTP "+response.status));
   return data;
  }catch(error){
   if(error&&error.name==="AbortError")throw new Error("Permintaan melewati batas 18 detik. Worker/MagicHour belum memberi respons; jangan tekan render berulang kali.");
@@ -784,7 +784,7 @@ async function callWorker(payload){
  const response=await fetch(API_URL,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
  const raw=await response.text();let data;
  try{data=JSON.parse(raw);}catch{throw new Error("Respons Worker bukan JSON: "+raw.slice(0,250));}
- if(!response.ok||data.status!=="success")throw new Error(data.details||data.error||("HTTP "+response.status));
+ if(!response.ok||data.status!=="success")throw new Error(data.error||data.details||("HTTP "+response.status));
  return data;
 }
 // Gemini Free Tier membatasi permintaan per menit. Jeda ini memberi ruang untuk

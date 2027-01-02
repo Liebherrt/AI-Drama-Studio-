@@ -711,6 +711,56 @@ ${script}
   });
 }
 
+
+async function geminiCharacterSheet(body, apiKey) {
+  const imageBase64 = String(body.imageBase64 || "").replace(/^data:image\/[^;]+;base64,/, "");
+  const mimeType = String(body.mimeType || "image/jpeg").toLowerCase();
+  const characterName = String(body.characterName || "Karakter").slice(0, 100);
+  const prompt = String(body.prompt || "").slice(0, 5000);
+  if (!imageBase64 || imageBase64.length > 16 * 1024 * 1024) {
+    return json({ error: "Foto kosong atau terlalu besar. Batas data foto sekitar 12 MB." }, 400);
+  }
+  if (!/^image\/(jpeg|png|webp)$/i.test(mimeType)) {
+    return json({ error: "Format foto harus JPG, PNG, atau WebP." }, 400);
+  }
+  const instruction = `Buat satu gambar lembar referensi karakter untuk pemodelan 3D Blender. Nama karakter: ${characterName}. ${prompt}
+Pertahankan identitas visual orang dalam foto sebagai referensi desain. Empat tampilan harus menggambarkan satu karakter yang sama dengan wajah, rambut, pakaian, dan proporsi konsisten. Tampilkan seluruh tubuh, jangan potong kepala atau kaki. Gambar harus bersih, tajam, latar studio polos, tanpa teks, tanpa watermark. Ini adalah character turnaround sheet untuk pemodel 3D, bukan kolase adegan.`;
+  const result = await callGemini(
+    "gemini-2.5-flash-image",
+    [{ text: instruction }, { inline_data: { mime_type: mimeType, data: imageBase64 } }],
+    apiKey,
+    110000,
+    { responseModalities: ["TEXT", "IMAGE"] }
+  );
+  if (!result.ok) {
+    return json({
+      error: "Gemini gagal membuat lembar referensi karakter.",
+      details: result.data?.error?.message || "Model gambar tidak merespons.",
+      providerStatus: result.status,
+      model: result.model
+    }, 502);
+  }
+  const parts = result.data?.candidates?.[0]?.content?.parts || [];
+  const image = parts.find(part => part.inlineData?.data || part.inline_data?.data);
+  const imageData = image?.inlineData || image?.inline_data;
+  if (!imageData?.data) {
+    const diagnostic = parts.map(part => part.text || "").join("\n").slice(0, 1200);
+    return json({
+      error: "Gemini tidak mengembalikan gambar.",
+      details: diagnostic || "Respons model tidak berisi image output.",
+      model: result.model
+    }, 502);
+  }
+  return json({
+    status: "success",
+    action: "gemini-character-sheet",
+    characterName,
+    model: result.model,
+    image: { mimeType: imageData.mimeType || imageData.mime_type || "image/png", data: imageData.data }
+  });
+}
+
+
 const MAGIC_HOUR_BASE = "https://api.magichour.ai";
 
 async function magicRequest(path, env, options = {}) {
@@ -1006,6 +1056,7 @@ export default {
           "order-transcripts",
           "extract-characters",
           "magic-account",
+          "gemini-character-sheet",
           "magic-estimate-image-video",
           "magic-upload-urls",
           "magic-upload-image",
@@ -1024,6 +1075,7 @@ export default {
       const body = await request.json();
       const action = String(body.action || "analyze-script");
 
+      if (action === "gemini-character-sheet") return await geminiCharacterSheet(body, env.GEMINI_API_KEY || "");
       if (action === "magic-account") return await magicAccount(env);
       if (action === "magic-estimate-image-video") return await magicEstimateImageVideo(body, env);
       if (action === "magic-upload-urls") return await magicUploadUrls(body, env);
@@ -1060,6 +1112,7 @@ export default {
           "order-transcripts",
           "extract-characters",
           "magic-account",
+          "gemini-character-sheet",
           "magic-estimate-image-video",
           "magic-upload-urls",
           "magic-upload-image",

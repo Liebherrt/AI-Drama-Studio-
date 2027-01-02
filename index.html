@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>AI Drama Studio V13 — Group-Specific Character Profiles + Final Film</title>
+<title>AI Drama Studio V14 — Automatic Transcript Batching + Group-Specific Character Profiles + Final Film</title>
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 <script src="https://apis.google.com/js/api.js" async defer></script>
 <style>
@@ -71,7 +71,7 @@ footer{text-align:center;color:#666;font-size:11px;padding:25px;border-top:1px s
 </style>
 </head>
 <body>
-<header><div class="logo">AI DRAMA <span>STUDIO</span></div><div class="tag">AI PRODUCTION V13</div></header>
+<header><div class="logo">AI DRAMA <span>STUDIO</span></div><div class="tag">AI PRODUCTION V14</div></header>
 <main>
 <section class="hero">
 <div class="eyebrow">YOUR AI FILM PRODUCTION WORKSPACE</div>
@@ -349,11 +349,16 @@ async function generateCharacterProfiles(){
 
  const folder=pending[0];
  const records=grouped[folder];
+ // Worker menerima maksimum 30 transkrip per permintaan. Kelompok yang lebih besar
+ // diproses otomatis dalam beberapa batch, tanpa mengulang transkripsi audio.
+ const batchSize=30;
+ const batches=[];
+ for(let i=0;i<records.length;i+=batchSize)batches.push(records.slice(i,i+batchSize));
  const groupKey=stableHash("character-profile|"+folder);
  const confirmed=window.confirm(
   "Generate profil untuk satu kelompok peran saja?\n\n"+
   "Kelompok: "+folder+"\n"+
-  "Jumlah transkrip: "+records.length+"\n"+
+  "Jumlah transkrip: "+records.length+" ("+batches.length+" batch otomatis)\n"+
   "Kelompok selesai: "+(folders.length-pending.length)+" dari "+folders.length+"\n"+
   "Kelompok tersisa termasuk ini: "+pending.length+"\n\n"+
   "Audio tidak dikirim ulang. Hasil kelompok ini akan disimpan ke checkpoint. Lanjutkan?"
@@ -365,27 +370,53 @@ async function generateCharacterProfiles(){
  button.textContent="SEDANG MEMBUAT PROFIL "+folder.toUpperCase()+"...";
  status.textContent="Gemini sedang menganalisis kelompok peran: "+folder+" ("+records.length+" transkrip).";
  try{
-  const data=await callWorkerResilient({
-   action:"extract-characters",
-   script,
-   characterFolder:folder,
-   transcripts:records
-  },"profil karakter "+folder);
+  const collected=[];
+  const usedModels=[];
+  for(let batchIndex=0;batchIndex<batches.length;batchIndex++){
+   const batch=batches[batchIndex];
+   status.textContent="Menganalisis kelompok "+folder+" — batch "+(batchIndex+1)+" dari "+batches.length+" ("+batch.length+" transkrip).";
+   const data=await callWorkerResilient({
+    action:"extract-characters",
+    script,
+    characterFolder:folder,
+    batchIndex:batchIndex+1,
+    batchCount:batches.length,
+    transcripts:batch
+   },"profil karakter "+folder+" batch "+(batchIndex+1));
 
-  if(data.characterFolder && data.characterFolder!==folder){
-   throw new Error("Worker mengembalikan kelompok yang berbeda ("+data.characterFolder+"). Hasil tidak disimpan.");
+   if(data.characterFolder && data.characterFolder!==folder){
+    throw new Error("Worker mengembalikan kelompok yang berbeda ("+data.characterFolder+"). Tidak ada hasil kelompok ini yang disimpan.");
+   }
+   if(!Array.isArray(data.characters)||!data.characters.length){
+    throw new Error("Batch "+(batchIndex+1)+" tidak menghasilkan profil. Tidak ada hasil kelompok ini yang disimpan.");
+   }
+   if(data.model)usedModels.push(data.model);
+   data.characters.forEach(profile=>{
+    const name=String(profile.name||"").trim();
+    if(!name)return;
+    const key=name.toLocaleLowerCase("id-ID").replace(/[^\p{L}\p{N}]+/gu," ").trim();
+    const existing=collected.find(x=>x._key===key);
+    if(!existing){collected.push({...profile,_key:key});return;}
+    // Gabungkan bukti dari batch berbeda; pilih deskripsi yang lebih informatif.
+    ["role","appearance","personality"].forEach(field=>{
+     const incoming=String(profile[field]||"").trim();
+     if(incoming.length>String(existing[field]||"").length)existing[field]=incoming;
+    });
+    const evidence=[String(existing.evidence||"").trim(),String(profile.evidence||"").trim()].filter(Boolean);
+    existing.evidence=[...new Set(evidence)].join("; ").slice(0,1800);
+   });
   }
-  if(!Array.isArray(data.characters)||!data.characters.length){
-   throw new Error("Gemini tidak mengembalikan profil untuk kelompok "+folder+".");
-  }
+  const mergedCharacters=collected.map(({_key,...profile})=>profile);
+  if(!mergedCharacters.length)throw new Error("Tidak ada profil valid yang terkumpul dari seluruh batch.");
 
-  // Save this role's result immediately; previous role results remain untouched.
+  // Simpan hanya setelah SEMUA batch berhasil. Checkpoint kelompok lama tidak disentuh.
   activeCheckpoint.characterProfiles[groupKey]={
    folder,
-   scopeVersion:2,
-   model:data.model||"",
-   characters:data.characters,
+   scopeVersion:3,
+   model:[...new Set(usedModels)].join(", "),
+   characters:mergedCharacters,
    transcriptCount:records.length,
+   batchCount:batches.length,
    savedAt:new Date().toISOString()
   };
   saveCheckpoint();
@@ -393,7 +424,7 @@ async function generateCharacterProfiles(){
   const totalProfiles=renderCheckpointCharacterProfiles();
   const completed=folders.length-pending.length+1;
   const remaining=folders.length-completed;
-  status.textContent="Berhasil membuat profil kelompok "+folder+". "+completed+" dari "+folders.length+
+  status.textContent="Berhasil membuat profil kelompok "+folder+" dari "+batches.length+" batch transkrip. "+completed+" dari "+folders.length+
    " kelompok selesai; "+remaining+" kelompok tersisa. "+totalProfiles+
    " profil tersimpan di checkpoint. Tekan tombol lagi untuk memproses kelompok berikutnya.";
   document.getElementById("characters").scrollIntoView({behavior:"smooth",block:"start"});

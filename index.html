@@ -1061,7 +1061,22 @@ let ffmpegInstance=null;
 let finalFilmUrl=null;
 
 function scenePromptText(scene,index){
- return `Buat klip animasi 3D sinematik untuk film drama komedi mahasiswa Indonesia. ${scene.title}. Lokasi: ${scene.place}. Adegan: ${scene.action}. Karakter yang mungkin terlihat: ${scene.cast}.\n\nKONSISTENSI WAJAH: gunakan foto referensi yang saya lampirkan untuk setiap karakter; pertahankan identitas wajah, bentuk wajah, rambut, warna kulit, usia visual, dan ciri khas secara konsisten. Jangan menukar wajah antar karakter. Pertahankan kostum yang sama sepanjang adegan.\n\nGAYA: ${document.getElementById('style')?.value||'3D Animated Family Film'}, kualitas film animasi keluarga profesional, ekspresi wajah terbaca, gerak tubuh dan tangan natural, pencahayaan sinematik, kamera stabil dengan gerakan halus, komposisi 16:9 landscape. Dialog dan suara akan ditambahkan terpisah dari rekaman dubbing asli, jadi jangan membuat teks, subtitle, logo, atau musik. Hindari perubahan wajah, anggota tubuh tambahan, karakter ganda, dan perpindahan lokasi yang tidak masuk akal.`;
+ const sceneNo=index+1;
+ const dialogue=(productionOrderItems||[])
+  .filter(x=>x.status==='matched'&&Number(x.sceneNumber)===sceneNo)
+  .sort((a,b)=>(Number(a.dialogueOrder)||999999)-(Number(b.dialogueOrder)||999999))
+  .map((x,i)=>((i+1)+'. '+String(x.characterFolder||'Karakter')+': “'+String(x.matchedQuote||'').trim()+'”'))
+  .filter(x=>!x.endsWith('“”'));
+ const dialogueBlock=dialogue.length
+  ? '\\n\\nURUTAN DIALOG ASLI ADEGAN INI (jangan ubah urutan; gunakan sebagai panduan aksi dan ekspresi, audio asli ditambahkan saat editing):\\n'+dialogue.join('\\n')
+  : '\\n\\nCATATAN: urutan dialog belum dimuat. Setelah pencocokan dialog selesai, prompt akan diperbarui otomatis.';
+ return `Buat klip animasi 3D sinematik untuk film drama komedi mahasiswa Indonesia. ${scene.title}. Lokasi: ${scene.place}. Adegan: ${scene.action}. Karakter yang mungkin terlihat: ${scene.cast}.${dialogueBlock}\n\nARAHAN VISUAL: Pecah adegan menjadi beberapa shot berkesinambungan: establishing shot lokasi, medium shot karakter yang berbicara, close-up reaksi lawan bicara, lalu wide shot untuk aksi kelompok. Gerak bibir tidak perlu menghasilkan suara; jangan menambahkan dialog baru. Ekspresi dan gerakan harus mengikuti makna dialog di atas. Jaga posisi karakter dan arah pandang antar-shot.\n\nKONSISTENSI WAJAH: gunakan foto referensi yang saya lampirkan untuk setiap karakter; pertahankan identitas wajah, bentuk wajah, rambut, warna kulit, usia visual, dan ciri khas secara konsisten. Jangan menukar wajah antar karakter. Pertahankan kostum yang sama sepanjang adegan.\n\nGAYA: ${document.getElementById('style')?.value||'3D Animated Family Film'}, kualitas film animasi keluarga profesional, ekspresi wajah terbaca, gerak tubuh dan tangan natural, pencahayaan sinematik, kamera stabil dengan gerakan halus, komposisi 16:9 landscape. Dialog dan suara akan ditambahkan terpisah dari rekaman dubbing asli, jadi jangan membuat teks, subtitle, logo, atau musik. Hindari perubahan wajah, anggota tubuh tambahan, karakter ganda, dan perpindahan lokasi yang tidak masuk akal.`;
+}
+function refreshScenePrompts(){
+ FINAL_SCENES.forEach((scene,i)=>{
+  const field=document.getElementById('scenePrompt'+i);
+  if(field)field.value=scenePromptText(scene,i);
+ });
 }
 function renderFinalSceneInputs(){
  const prompts=document.getElementById('scenePromptCards');
@@ -1140,6 +1155,7 @@ async function buildProductionOrder(){
   const panel=document.createElement('div');panel.className='result-panel';const h=document.createElement('h4');h.textContent='Hasil urutan dialog';panel.appendChild(h);
   const p=document.createElement('p');p.textContent='Transkrip dianalisis: '+transcriptRecords.length+'\\nBatch tersimpan: '+totalBatches+'/'+totalBatches+'\\nDialog cocok dalam 5 adegan: '+matched.length+'\\nBelum cocok/di luar lima adegan: '+unmatched+'\\n\\n'+counts.map((n,i)=>'Adegan '+(i+1)+': '+n+' rekaman').join('\\n');panel.appendChild(p);box.appendChild(panel);
   status.textContent='Urutan selesai dan checkpoint tersimpan. Jika halaman terputus, batch yang selesai tidak perlu dikirim ulang.';
+  refreshScenePrompts();
   updateAssemblyReady();
  }catch(error){
   status.textContent='Proses berhenti: '+error.message+'. Batch yang sudah selesai tetap tersimpan; jalankan kembali untuk melanjutkan dari batch berikutnya.';

@@ -120,7 +120,7 @@ footer{text-align:center;color:#666;font-size:11px;padding:25px;border-top:1px s
 
 <section class="section">
 <div class="section-title">04 — Pengaturan Karakter</div>
-<div class="card"><div id="characters"></div><button class="btn btn-dark add" onclick="addCharacter()">＋ Tambah Karakter</button></div>
+<div class="card"><div class="muted">Profil dapat dibuat otomatis dari naskah asli dan transkrip audio yang sudah tersedia. Uji ini tidak mengirim ulang audio.</div><button id="generateCharactersBtn" class="btn btn-gold" type="button" style="width:100%;margin:12px 0 4px" onclick="generateCharacterProfiles()">✦ GENERATE PROFIL KARAKTER OTOMATIS</button><div id="characterStatus" class="status">Menunggu naskah untuk mengenali karakter.</div><div id="characters"></div><button class="btn btn-dark add" onclick="addCharacter()">＋ Tambah Karakter</button></div>
 </section>
 <section class="section">
 <div class="section-title">05 — Pengaturan Produksi</div>
@@ -197,13 +197,47 @@ audioInput.addEventListener("change",()=>{
  document.getElementById("audioName").textContent=files.length?files.length+" file audio dipilih: "+files.map(f=>f.name).join(", "):"";
 });
 
-function addCharacter(){
+function addCharacter(profile=null){
  characterCount++;
- const item=document.createElement("div");item.className="card";item.style.marginTop="12px";
+ const item=document.createElement("div");item.className="card character-card";item.style.marginTop="12px";
  item.innerHTML=`<div class="character"><div class="avatar">👤</div><div class="character-info"><strong>Karakter ${characterCount}</strong><small>Profil karakter</small></div></div><div class="character-fields"><input type="text" class="char-name" placeholder="Nama karakter"><input type="text" class="char-look" placeholder="Wajah, rambut, usia visual, pakaian"><textarea class="char-personality" placeholder="Sifat dan kepribadian karakter" style="min-height:75px"></textarea></div>`;
+ if(profile){
+  item.querySelector(".char-name").value=profile.name||"";
+  item.querySelector(".char-look").value=profile.appearance||"";
+  item.querySelector(".char-personality").value=profile.personality||"";
+  const label=item.querySelector(".character-info small");
+  label.textContent=profile.role?"Peran: "+profile.role:"Profil dari analisis Gemini";
+ }
  document.getElementById("characters").appendChild(item);
 }
 addCharacter();
+
+
+async function generateCharacterProfiles(){
+ const script=scriptText.value.trim();
+ const status=document.getElementById("characterStatus");
+ const button=document.getElementById("generateCharactersBtn");
+ if(!script){status.textContent="Masukkan atau upload naskah asli terlebih dahulu.";return;}
+ const available=(typeof audioTranscripts!=="undefined"?audioTranscripts:[])
+  .filter(x=>!x.error&&x.transcript)
+  .map(x=>({fileName:x.fileName,characterFolder:x.characterFolder,transcript:x.transcript}));
+ if(available.length>30){status.textContent="Transkrip yang tersedia lebih dari 30. Untuk uji ini, batasi pada satu kelompok peran dahulu.";return;}
+ const proceed=window.confirm("Gemini akan membaca naskah dan "+available.length+" transkrip yang sudah tersimpan untuk mengenali karakter. Audio tidak dikirim ulang. Lanjutkan?");
+ if(!proceed)return;
+ button.disabled=true;button.textContent="SEDANG MENGENALI KARAKTER...";
+ status.textContent="Gemini sedang membaca naskah dan bukti dialog yang tersedia...";
+ try{
+  const data=await callWorker({action:"extract-characters",script,transcripts:available});
+  if(!Array.isArray(data.characters)||!data.characters.length)throw new Error("Gemini belum menemukan profil karakter yang dapat digunakan.");
+  document.getElementById("characters").replaceChildren();characterCount=0;
+  data.characters.forEach(profile=>addCharacter(profile));
+  status.textContent="Berhasil membuat "+data.characters.length+" profil karakter. Periksa dan edit setiap profil sebelum melanjutkan.";
+  document.getElementById("characters").scrollIntoView({behavior:"smooth",block:"start"});
+ }catch(error){
+  status.textContent="Gagal membuat profil: "+error.message;
+  console.error("CHARACTER PROFILE ERROR:",error);
+ }finally{button.disabled=false;button.textContent="✦ GENERATE ULANG PROFIL KARAKTER";}
+}
 
 function driveMessage(message){document.getElementById("driveStatus").textContent=message;}
 function connectGoogleDrive(){

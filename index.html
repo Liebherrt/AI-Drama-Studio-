@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>AI Drama Studio V15 — Automatic Transcript Batching + Group-Specific Character Profiles + Final Film</title>
+<title>AI Drama Studio V16 — Resumable Character Profiles + Group-Specific Character Profiles + Final Film</title>
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 <script src="https://apis.google.com/js/api.js" async defer></script>
 <style>
@@ -71,7 +71,7 @@ footer{text-align:center;color:#666;font-size:11px;padding:25px;border-top:1px s
 </style>
 </head>
 <body>
-<header><div class="logo">AI DRAMA <span>STUDIO</span></div><div class="tag">AI PRODUCTION V15</div></header>
+<header><div class="logo">AI DRAMA <span>STUDIO</span></div><div class="tag">AI PRODUCTION V16</div></header>
 <main>
 <section class="hero">
 <div class="eyebrow">YOUR AI FILM PRODUCTION WORKSPACE</div>
@@ -128,7 +128,7 @@ footer{text-align:center;color:#666;font-size:11px;padding:25px;border-top:1px s
 
 <section class="section">
 <div class="section-title">04 — Pengaturan Karakter</div>
-<div class="card"><div class="muted">Profil dibuat bertahap: satu kelompok folder/peran setiap kali tombol ditekan. Hasil tiap kelompok disimpan di checkpoint browser. Audio tidak dikirim ulang.</div><button id="generateCharactersBtn" class="btn btn-gold" type="button" style="width:100%;margin:12px 0 4px" onclick="generateCharacterProfiles()">✦ GENERATE PROFIL KELOMPOK BERIKUTNYA</button><div id="characterStatus" class="status">Menunggu naskah untuk mengenali karakter.</div><div id="characters"></div><button class="btn btn-dark add" onclick="addCharacter()">＋ Tambah Karakter</button></div>
+<div class="card"><div class="muted">Profil dibuat bertahap per kelompok dan per batch. Setiap batch langsung disimpan ke checkpoint browser; jika Gemini 503 atau halaman terputus, batch yang sudah selesai tidak dikirim ulang. Audio tidak ditranskripsi ulang.</div><button id="generateCharactersBtn" class="btn btn-gold" type="button" style="width:100%;margin:12px 0 4px" onclick="generateCharacterProfiles()">✦ GENERATE PROFIL KELOMPOK BERIKUTNYA</button><div id="characterStatus" class="status">Menunggu naskah untuk mengenali karakter.</div><div id="characters"></div><button class="btn btn-dark add" onclick="addCharacter()">＋ Tambah Karakter</button></div>
 </section>
 <section class="section">
 <div class="section-title">05 — Pengaturan Produksi</div>
@@ -286,159 +286,93 @@ async function generateCharacterProfiles(){
  const script=scriptText.value.trim();
  const status=document.getElementById("characterStatus");
  const button=document.getElementById("generateCharactersBtn");
- if(transcriptionRunning){
-  status.textContent="Masih ada proses Gemini lain yang berjalan. Tunggu sampai selesai.";
-  return;
- }
- if(!script){
-  status.textContent="Masukkan atau upload naskah asli terlebih dahulu.";
-  return;
- }
-
+ if(transcriptionRunning){status.textContent="Masih ada proses Gemini lain yang berjalan. Tunggu sampai selesai.";return;}
+ if(!script){status.textContent="Masukkan atau upload naskah asli terlebih dahulu.";return;}
  const scriptId=scriptCheckpointId(script);
  if(!activeCheckpoint||activeCheckpoint.scriptId!==scriptId){
   const saved=readCheckpoint();
-  if(!saved||saved.scriptId!==scriptId){
-   status.textContent="Checkpoint transkrip untuk naskah ini tidak ditemukan. Hubungkan Google Drive dan pulihkan transkrip terlebih dahulu.";
-   return;
-  }
+  if(!saved||saved.scriptId!==scriptId){status.textContent="Checkpoint transkrip untuk naskah ini tidak ditemukan. Hubungkan Google Drive dan pulihkan transkrip terlebih dahulu.";return;}
   activeCheckpoint=saved;
  }
- if(!driveAudioRecords.length){
-  status.textContent="Hubungkan Google Drive dan muat folder dubbing terlebih dahulu agar kelompok peran dapat dikenali.";
-  return;
- }
-
- // Rebuild the transcript list from the existing checkpoint. This never uploads or transcribes audio.
- const restored=driveAudioRecords
-  .map(item=>activeCheckpoint.records?.[audioRecordKey(item)])
-  .filter(Boolean);
+ if(!driveAudioRecords.length){status.textContent="Hubungkan Google Drive dan muat folder dubbing terlebih dahulu agar kelompok peran dapat dikenali.";return;}
+ const restored=driveAudioRecords.map(item=>activeCheckpoint.records?.[audioRecordKey(item)]).filter(Boolean);
  if(restored.length)audioTranscripts=restored;
-
- const valid=audioTranscripts
-  .filter(x=>!x.error&&x.transcript)
-  .map(x=>({
-   fileName:x.fileName,
-   characterFolder:String(x.characterFolder||"Tanpa folder").trim()||"Tanpa folder",
-   transcript:x.transcript
-  }));
- if(!valid.length){
-  status.textContent="Belum ada transkrip berhasil di checkpoint. Selesaikan transkripsi terlebih dahulu.";
-  return;
- }
-
- // Group by the Drive character-folder name.
+ const valid=audioTranscripts.filter(x=>!x.error&&x.transcript).map(x=>({
+  fileName:x.fileName,characterFolder:String(x.characterFolder||"Tanpa folder").trim()||"Tanpa folder",transcript:x.transcript
+ }));
+ if(!valid.length){status.textContent="Belum ada transkrip berhasil di checkpoint. Selesaikan transkripsi terlebih dahulu.";return;}
  const grouped={};
- valid.forEach(record=>{
-  const folder=record.characterFolder;
-  if(!grouped[folder])grouped[folder]=[];
-  grouped[folder].push(record);
- });
+ valid.forEach(record=>{const folder=record.characterFolder;(grouped[folder]||(grouped[folder]=[])).push(record);});
  const folders=Object.keys(grouped).sort((a,b)=>a.localeCompare(b,"id"));
  activeCheckpoint.characterProfiles=activeCheckpoint.characterProfiles||{};
+ activeCheckpoint.characterProfileProgress=activeCheckpoint.characterProfileProgress||{};
  const pending=folders.filter(folder=>{
   const key=stableHash("character-profile|"+folder);
   return !activeCheckpoint.characterProfiles[key]?.characters?.length;
  });
-
- if(!pending.length){
-  const count=renderCheckpointCharacterProfiles();
-  status.textContent="Semua "+folders.length+" kelompok peran sudah memiliki profil tersimpan ("+count+" profil). Tidak ada permintaan Gemini baru yang dikirim.";
-  return;
- }
-
- const folder=pending[0];
- const records=grouped[folder];
- // Worker menerima maksimum 30 transkrip per permintaan. Kelompok yang lebih besar
- // diproses otomatis dalam beberapa batch, tanpa mengulang transkripsi audio.
- const batchSize=30;
- const batches=[];
+ if(!pending.length){const count=renderCheckpointCharacterProfiles();status.textContent="Semua "+folders.length+" kelompok peran sudah memiliki profil tersimpan ("+count+" profil). Tidak ada permintaan Gemini baru yang dikirim.";return;}
+ const folder=pending[0],records=grouped[folder],batchSize=30,batches=[];
  for(let i=0;i<records.length;i+=batchSize)batches.push(records.slice(i,i+batchSize));
  const groupKey=stableHash("character-profile|"+folder);
+ let progress=activeCheckpoint.characterProfileProgress[groupKey];
+ if(!progress||progress.folder!==folder||progress.transcriptCount!==records.length||progress.batchCount!==batches.length){
+  progress={folder,transcriptCount:records.length,batchCount:batches.length,completedBatches:{},collected:[],usedModels:[],updatedAt:new Date().toISOString()};
+  activeCheckpoint.characterProfileProgress[groupKey]=progress;saveCheckpoint();
+ }
+ const doneCount=Object.keys(progress.completedBatches||{}).length;
+ const remaining=batches.map((_,i)=>i).filter(i=>!progress.completedBatches?.[String(i)]);
+ if(!remaining.length&&progress.collected?.length){
+  activeCheckpoint.characterProfiles[groupKey]={folder,scopeVersion:4,model:[...new Set(progress.usedModels||[])].join(", "),characters:progress.collected.map(({_key,...p})=>p),transcriptCount:records.length,batchCount:batches.length,savedAt:new Date().toISOString()};
+  delete activeCheckpoint.characterProfileProgress[groupKey];saveCheckpoint();
+  const count=renderCheckpointCharacterProfiles();status.textContent="Profil kelompok "+folder+" dipulihkan dari checkpoint batch. Total "+count+" profil tersimpan.";return;
+ }
  const confirmed=window.confirm(
-  "Generate profil untuk satu kelompok peran saja?\n\n"+
-  "Kelompok: "+folder+"\n"+
-  "Jumlah transkrip: "+records.length+" ("+batches.length+" batch otomatis)\n"+
-  "Kelompok selesai: "+(folders.length-pending.length)+" dari "+folders.length+"\n"+
-  "Kelompok tersisa termasuk ini: "+pending.length+"\n\n"+
-  "Audio tidak dikirim ulang. Hasil kelompok ini akan disimpan ke checkpoint. Lanjutkan?"
+  "Generate / lanjutkan profil untuk satu kelompok peran?\n\nKelompok: "+folder+
+  "\nJumlah transkrip: "+records.length+" ("+batches.length+" batch)\nBatch sudah tersimpan: "+doneCount+"\nBatch tersisa: "+remaining.length+
+  "\nKelompok lain yang belum selesai: "+(pending.length-1)+"\n\nHasil setiap batch akan langsung disimpan. Jika Gemini 503, aplikasi akan menunggu dan mencoba ulang terbatas. Lanjutkan?"
  );
  if(!confirmed)return;
-
- transcriptionRunning=true;
- button.disabled=true;
- button.textContent="SEDANG MEMBUAT PROFIL "+folder.toUpperCase()+"...";
- status.textContent="Gemini sedang menganalisis kelompok peran: "+folder+" ("+records.length+" transkrip).";
+ transcriptionRunning=true;button.disabled=true;button.textContent="MEMPROSES PROFIL "+folder.toUpperCase()+"...";
  try{
-  const collected=[];
-  const usedModels=[];
-  for(let batchIndex=0;batchIndex<batches.length;batchIndex++){
+  for(const batchIndex of remaining){
    const batch=batches[batchIndex];
-   status.textContent="Menganalisis kelompok "+folder+" — batch "+(batchIndex+1)+" dari "+batches.length+" ("+batch.length+" transkrip).";
-   const data=await callWorkerResilient({
-    action:"extract-characters",
-    script,
-    characterFolder:folder,
-    batchIndex:batchIndex+1,
-    batchCount:batches.length,
-    transcripts:batch
-   },"profil karakter "+folder+" batch "+(batchIndex+1));
-
-   if(data.characterFolder && data.characterFolder!==folder){
-    throw new Error("Worker mengembalikan kelompok yang berbeda ("+data.characterFolder+"). Tidak ada hasil kelompok ini yang disimpan.");
-   }
-   if(!Array.isArray(data.characters)||!data.characters.length){
-    throw new Error("Batch "+(batchIndex+1)+" tidak menghasilkan profil. Tidak ada hasil kelompok ini yang disimpan.");
-   }
-   if(data.model)usedModels.push(data.model);
+   status.textContent="Kelompok "+folder+" — batch "+(batchIndex+1)+" dari "+batches.length+". Batch selesai sebelumnya tidak dikirim ulang.";
+   const data=await callWorkerResilient({action:"extract-characters",script,characterFolder:folder,batchIndex:batchIndex+1,batchCount:batches.length,transcripts:batch},"profil karakter "+folder+" batch "+(batchIndex+1));
+   if(data.characterFolder&&data.characterFolder!==folder)throw new Error("Worker mengembalikan kelompok berbeda ("+data.characterFolder+"). Batch ini tidak disimpan.");
+   if(!Array.isArray(data.characters)||!data.characters.length)throw new Error("Batch "+(batchIndex+1)+" tidak menghasilkan profil valid. Batch sebelumnya tetap tersimpan.");
+   const collected=progress.collected||[];
+   if(data.model)progress.usedModels=[...new Set([...(progress.usedModels||[]),data.model])];
    data.characters.forEach(profile=>{
-    const name=String(profile.name||"").trim();
-    if(!name)return;
+    const name=String(profile.name||"").trim();if(!name)return;
     const key=name.toLocaleLowerCase("id-ID").replace(/[^\p{L}\p{N}]+/gu," ").trim();
     const existing=collected.find(x=>x._key===key);
     if(!existing){collected.push({...profile,_key:key});return;}
-    // Gabungkan bukti dari batch berbeda; pilih deskripsi yang lebih informatif.
-    ["role","appearance","personality"].forEach(field=>{
-     const incoming=String(profile[field]||"").trim();
-     if(incoming.length>String(existing[field]||"").length)existing[field]=incoming;
-    });
-    const evidence=[String(existing.evidence||"").trim(),String(profile.evidence||"").trim()].filter(Boolean);
-    existing.evidence=[...new Set(evidence)].join("; ").slice(0,1800);
+    ["role","appearance","personality"].forEach(field=>{const incoming=String(profile[field]||"").trim();if(incoming.length>String(existing[field]||"").length)existing[field]=incoming;});
+    const evidence=[String(existing.evidence||"").trim(),String(profile.evidence||"").trim()].filter(Boolean);existing.evidence=[...new Set(evidence)].join("; ").slice(0,1800);
    });
+   progress.collected=collected;
+   progress.completedBatches[String(batchIndex)]={savedAt:new Date().toISOString(),transcriptCount:batch.length};
+   progress.updatedAt=new Date().toISOString();
+   activeCheckpoint.characterProfileProgress[groupKey]=progress;saveCheckpoint();
+   status.textContent="Batch "+(batchIndex+1)+"/"+batches.length+" kelompok "+folder+" berhasil dan langsung tersimpan. Jika proses terputus, batch ini tidak perlu diulang.";
   }
-  const mergedCharacters=collected.map(({_key,...profile})=>profile);
-  if(!mergedCharacters.length)throw new Error("Tidak ada profil valid yang terkumpul dari seluruh batch.");
-
-  // Simpan hanya setelah SEMUA batch berhasil. Checkpoint kelompok lama tidak disentuh.
-  activeCheckpoint.characterProfiles[groupKey]={
-   folder,
-   scopeVersion:3,
-   model:[...new Set(usedModels)].join(", "),
-   characters:mergedCharacters,
-   transcriptCount:records.length,
-   batchCount:batches.length,
-   savedAt:new Date().toISOString()
-  };
-  saveCheckpoint();
-
-  const totalProfiles=renderCheckpointCharacterProfiles();
-  const completed=folders.length-pending.length+1;
-  const remaining=folders.length-completed;
-  status.textContent="Berhasil membuat profil kelompok "+folder+" dari "+batches.length+" batch transkrip. "+completed+" dari "+folders.length+
-   " kelompok selesai; "+remaining+" kelompok tersisa. "+totalProfiles+
-   " profil tersimpan di checkpoint. Tekan tombol lagi untuk memproses kelompok berikutnya.";
+  const mergedCharacters=(progress.collected||[]).map(({_key,...profile})=>profile);
+  if(!mergedCharacters.length)throw new Error("Tidak ada profil valid terkumpul. Data batch checkpoint tetap dipertahankan.");
+  activeCheckpoint.characterProfiles[groupKey]={folder,scopeVersion:4,model:[...new Set(progress.usedModels||[])].join(", "),characters:mergedCharacters,transcriptCount:records.length,batchCount:batches.length,savedAt:new Date().toISOString()};
+  delete activeCheckpoint.characterProfileProgress[groupKey];saveCheckpoint();
+  const totalProfiles=renderCheckpointCharacterProfiles(),completed=folders.length-pending.length+1,remainingGroups=folders.length-completed;
+  status.textContent="Berhasil membuat profil kelompok "+folder+". Semua "+batches.length+" batch sudah tersimpan. "+completed+" dari "+folders.length+" kelompok selesai; "+remainingGroups+" kelompok tersisa. "+totalProfiles+" profil tersimpan. Tekan tombol lagi untuk kelompok berikutnya.";
   document.getElementById("characters").scrollIntoView({behavior:"smooth",block:"start"});
  }catch(error){
-  status.textContent="Gagal membuat profil kelompok "+folder+": "+error.message+
-   " Profil kelompok sebelumnya tetap tersimpan dan tidak diubah. Jangan ulangi terus-menerus; periksa pesan ini sebelum mencoba lagi.";
+  // Progress for already completed batches remains in the browser checkpoint.
+  saveCheckpoint();
+  const done=Object.keys(progress.completedBatches||{}).length;
+  status.textContent="Kelompok "+folder+" tertunda: "+error.message+" Batch tersimpan: "+done+"/"+batches.length+". Setelah layanan Gemini stabil, tekan tombol lagi; batch yang sudah tersimpan tidak akan dikirim ulang. Profil kelompok lama tetap aman.";
   console.error("CHARACTER PROFILE ERROR:",error);
  }finally{
-  transcriptionRunning=false;
-  button.disabled=false;
-  button.textContent="✦ GENERATE PROFIL KELOMPOK BERIKUTNYA";
+  transcriptionRunning=false;button.disabled=false;button.textContent="✦ GENERATE PROFIL KELOMPOK BERIKUTNYA / LANJUTKAN";
  }
 }
-
 function driveMessage(message){document.getElementById("driveStatus").textContent=message;}
 function photoMessage(message){document.getElementById("magicPhotoStatus").textContent=message;}
 function driveApiKey(){
@@ -799,20 +733,31 @@ function quotaWaitMs(error){
  return match?Math.ceil(Number(match[1])*1000)+4000:65000;
 }
 async function callWorkerResilient(payload, label){
- let retries=0;
+ let quotaRetries=0,serverRetries=0;
  while(true){
   const gap=GEMINI_REQUEST_GAP_MS-(Date.now()-lastGeminiRequestAt);
   if(gap>0){
-   showTranscriptionProgress("Jeda aman Gemini: menunggu "+Math.ceil(gap/1000)+" detik sebelum "+label+"...");
+   const message="Jeda aman Gemini: menunggu "+Math.ceil(gap/1000)+" detik sebelum "+label+"...";
+   showTranscriptionProgress(message);
+   const cs=document.getElementById("characterStatus");if(cs&&String(label).startsWith("profil karakter"))cs.textContent=message;
    await sleep(gap);
   }
   lastGeminiRequestAt=Date.now();
   try{return await callWorker(payload);}
   catch(error){
-   const wait=quotaWaitMs(error);
-   if(!wait||retries>=5)throw error;
-   retries++;
-   showTranscriptionProgress("Batas kuota Gemini terdeteksi. Menunggu "+Math.ceil(wait/1000)+" detik, lalu mencoba ulang otomatis (percobaan "+retries+"/5). Hasil checkpoint tidak dihapus.");
+   const message=String(error?.message||error||"");
+   const quotaWait=quotaWaitMs(error);
+   const isServerBusy=/(HTTP\s*503|\b503\b|high demand|overloaded|temporarily unavailable|service unavailable)/i.test(message);
+   let wait=0,description="";
+   if(quotaWait&&quotaRetries<5){
+    quotaRetries++;wait=quotaWait;description="Batas kuota Gemini (429)";
+   }else if(isServerBusy&&serverRetries<4){
+    serverRetries++;wait=[20000,40000,80000,120000][serverRetries-1];description="Server Gemini sedang sibuk (503)";
+   }
+   if(!wait)throw error;
+   const notice=description+". Menunggu "+Math.ceil(wait/1000)+" detik sebelum mencoba lagi (percobaan "+(isServerBusy?serverRetries:quotaRetries)+"/"+(isServerBusy?4:5)+"). Hasil checkpoint tetap aman.";
+   showTranscriptionProgress(notice);
+   const cs=document.getElementById("characterStatus");if(cs&&String(label).startsWith("profil karakter"))cs.textContent=notice;
    await sleep(wait);
   }
  }

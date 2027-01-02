@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>AI Drama Studio V11 — Gemini Flow + FFmpeg Final</title>
+<title>AI Drama Studio V12 — Gemini Flow + FFmpeg Final</title>
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 <script src="https://apis.google.com/js/api.js" async defer></script>
 <style>
@@ -635,6 +635,36 @@ async function callWorker(payload){
  if(!response.ok||data.status!=="success")throw new Error(data.details||data.error||("HTTP "+response.status));
  return data;
 }
+// Gemini Free Tier membatasi permintaan per menit. Jeda ini memberi ruang untuk
+// dua percobaan model (utama + fallback) yang mungkin dilakukan oleh Worker.
+const GEMINI_REQUEST_GAP_MS=10000;
+let lastGeminiRequestAt=0;
+function sleep(ms){return new Promise(resolve=>setTimeout(resolve,ms));}
+function quotaWaitMs(error){
+ const message=String(error?.message||error||"");
+ if(!/(quota|rate.?limit|too many requests|429|exceeded your current quota)/i.test(message))return 0;
+ const match=message.match(/retry in\s+([0-9.]+)s/i);
+ return match?Math.ceil(Number(match[1])*1000)+4000:65000;
+}
+async function callWorkerResilient(payload, label){
+ let retries=0;
+ while(true){
+  const gap=GEMINI_REQUEST_GAP_MS-(Date.now()-lastGeminiRequestAt);
+  if(gap>0){
+   showTranscriptionProgress("Jeda aman Gemini: menunggu "+Math.ceil(gap/1000)+" detik sebelum "+label+"...");
+   await sleep(gap);
+  }
+  lastGeminiRequestAt=Date.now();
+  try{return await callWorker(payload);}
+  catch(error){
+   const wait=quotaWaitMs(error);
+   if(!wait||retries>=5)throw error;
+   retries++;
+   showTranscriptionProgress("Batas kuota Gemini terdeteksi. Menunggu "+Math.ceil(wait/1000)+" detik, lalu mencoba ulang otomatis (percobaan "+retries+"/5). Hasil checkpoint tidak dihapus.");
+   await sleep(wait);
+  }
+ }
+}
 function showTranscriptionProgress(message){document.getElementById("transcriptionProgress").textContent=message;}
 function stableHash(value){let h=2166136261;for(let i=0;i<value.length;i++){h^=value.charCodeAt(i);h=Math.imul(h,16777619);}return (h>>>0).toString(16);}
 function scriptCheckpointId(script){return stableHash(script.length+"|"+script.slice(0,500)+"|"+script.slice(-500));}
@@ -723,7 +753,7 @@ async function startAudioTranscription(){
    let record;
    try{
     const base64=await fileToBase64(item.file);
-    const data=await callWorker({action:"transcribe-audio",audioBase64:base64,mimeType:item.file.type||"audio/mp4",fileName:item.name,characterFolder:item.character});
+    const data=await callWorkerResilient({action:"transcribe-audio",audioBase64:base64,mimeType:item.file.type||"audio/mp4",fileName:item.name,characterFolder:item.character},"transkripsi "+item.name);
     record={key,fileName:item.name,characterFolder:item.character,transcript:data.transcript,model:data.model};
    }catch(error){record={key,fileName:item.name,characterFolder:item.character,error:error.message,transcript:""};}
    activeCheckpoint.records[key]=record;
@@ -741,7 +771,7 @@ async function startAudioTranscription(){
    const batchKey=stableHash(scriptId+"|"+valid.slice(start,start+30).map(x=>x.key).join("|"));
    if(activeCheckpoint.matching?.[batchKey]?.report)continue;
    showTranscriptionProgress("Pencocokan batch "+(Math.floor(start/30)+1)+" / "+Math.ceil(valid.length/30)+" (maksimal 30 rekaman)");
-   const data=await callWorker({action:"match-transcripts",script,transcripts:batch});
+   const data=await callWorkerResilient({action:"match-transcripts",script,transcripts:batch},"pencocokan batch "+(Math.floor(start/30)+1));
    activeCheckpoint.matching[batchKey]={report:data.matchingReport,files:batch.map(x=>x.fileName)};
    saveCheckpoint();
   }

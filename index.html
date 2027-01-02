@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>AI Drama Studio</title>
+<title>AI Drama Studio V9</title>
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 <script src="https://apis.google.com/js/api.js" async defer></script>
 <style>
@@ -133,9 +133,30 @@ footer{text-align:center;color:#666;font-size:11px;padding:25px;border-top:1px s
 <div class="field"><label>Musik dan Efek Suara</label><select id="music"><option>Rekomendasi AI otomatis</option><option>Musik saja</option><option>Tanpa musik tambahan</option></select></div>
 </div>
 </section>
+<section class="section" id="magicHourSection">
+<div class="section-title">06 — Produksi Adegan Pilihan dengan MagicHour</div>
+<div class="card">
+<div class="muted">Bagian ini memeriksa saldo, mengambil foto karakter dari Drive, menghitung estimasi kredit, lalu membuat satu klip uji. Tidak ada kredit dipakai saat memeriksa saldo, memilih foto, atau menghitung estimasi. Render baru berjalan setelah Anda menekan tombol persetujuan.</div>
+<div class="grid" style="margin-top:14px">
+<button class="btn btn-dark" type="button" onclick="checkMagicAccount()">Periksa saldo MagicHour</button>
+<button class="btn btn-dark" type="button" onclick="pickCharacterPhotoFolder()">Pilih folder Foto Karakter</button>
+</div>
+<div id="magicAccountStatus" class="status">Saldo belum diperiksa.</div>
+<div id="magicPhotoStatus" class="status">Folder foto karakter belum dipilih.</div>
+<div class="field"><label>Foto karakter untuk adegan uji</label><select id="magicPhotoSelect"><option value="">Pilih folder foto karakter terlebih dahulu</option></select></div>
+<div class="field"><label>Durasi klip uji</label><select id="magicSeconds"><option value="5">5 detik</option><option value="4">4 detik</option><option value="3">3 detik</option><option value="2">2 detik</option><option value="1">1 detik</option></select></div>
+<div class="field"><label>Arahan gerak kamera / adegan</label><textarea id="magicPrompt" style="min-height:90px">Cinematic 3D animated family film. Preserve the exact face identity, hairstyle, age appearance and clothing from the reference portrait. Subtle natural breathing and a gentle emotional expression. Slow cinematic camera push-in, soft warm key light, elegant depth of field, stable facial features, no face morphing, no extra people, no text, 16:9 landscape.</textarea></div>
+<button class="btn btn-dark" style="width:100%;margin-top:12px" onclick="estimateMagicRender()">Hitung estimasi kredit (tanpa render)</button>
+<div id="magicEstimateStatus" class="status">Estimasi belum dihitung.</div>
+<button id="magicRenderBtn" class="btn btn-gold" style="width:100%;margin-top:12px" disabled onclick="startMagicRender()">SETUJUI & RENDER ADEGAN UJI</button>
+<div id="magicRenderStatus" class="status">Render belum dijalankan.</div>
+<button class="btn btn-dark" type="button" style="width:100%;margin-top:10px" onclick="resumeMagicProject()">Periksa status proyek terakhir</button>
+<div id="magicProjectResult" class="result" style="margin-top:10px"></div>
+</div>
+</section>
 <section class="section"><button id="produceBtn" class="btn btn-gold produce" onclick="startProduction()">✦ MULAI ANALISIS DRAMA</button><div class="status" id="status">Studio siap menerima materi produksi.</div></section>
 <section class="section" id="resultSection" style="display:none">
-<div class="section-title">06 — Hasil Analisis Gemini</div><div class="card">
+<div class="section-title">07 — Hasil Analisis Gemini</div><div class="card">
 <div class="result-top"><h3 style="color:#d8ad62;margin:0">Rancangan Produksi Drama</h3><span>AI ANALYSIS</span></div><div id="result" class="result"></div>
 </div></section>
 
@@ -161,6 +182,7 @@ const scriptText = document.getElementById("scriptText");
 const audioInput = document.getElementById("audio");
 let characterCount = 0, driveTokenClient = null, driveAccessToken = null;
 let driveAudioRecords = [], previewUrls = [];
+let driveCharacterImages = [], magicEstimateData = null, magicAccountData = null, magicLastProjectId = null;
 
 scriptFile.addEventListener("change", async () => {
  const file=scriptFile.files[0]; if(!file)return;
@@ -202,6 +224,7 @@ function addCharacter(profile=null){
  const item=document.createElement("div");item.className="card character-card";item.style.marginTop="12px";
  item.innerHTML=`<div class="character"><div class="avatar">👤</div><div class="character-info"><strong>Karakter ${characterCount}</strong><small>Profil karakter</small></div></div><div class="character-fields"><input type="text" class="char-name" placeholder="Nama karakter"><input type="text" class="char-look" placeholder="Wajah, rambut, usia visual, pakaian"><textarea class="char-personality" placeholder="Sifat dan kepribadian karakter" style="min-height:75px"></textarea></div>`;
  if(profile){
+  item.dataset.role=profile.role||profile.name||"";
   item.querySelector(".char-name").value=profile.name||"";
   item.querySelector(".char-look").value=profile.appearance||"";
   item.querySelector(".char-personality").value=profile.personality||"";
@@ -259,6 +282,124 @@ function openDriveFolderPicker(apiKey){
   const picker=new google.picker.PickerBuilder().setDeveloperKey(apiKey).setAppId(GOOGLE_PROJECT_NUMBER).setOAuthToken(driveAccessToken).addView(view).setTitle("Pilih folder utama dubbing").setOrigin(window.location.origin).setCallback(handleDrivePicker).build();
   picker.setVisible(true);driveMessage("Pilih folder utama yang berisi folder-folder karakter.");
  }});
+}
+function pickCharacterPhotoFolder(){
+ if(!driveAccessToken){driveMessage("Hubungkan Google Drive terlebih dahulu melalui tombol di bagian Dubbing.");return;}
+ const apiKey=document.getElementById("driveApiKey").value.trim();
+ gapi.load("picker",{callback:()=>{
+  const view=new google.picker.DocsView(google.picker.ViewId.FOLDERS).setSelectFolderEnabled(true).setMimeTypes("application/vnd.google-apps.folder").setIncludeFolders(true);
+  const picker=new google.picker.PickerBuilder().setDeveloperKey(apiKey).setAppId(GOOGLE_PROJECT_NUMBER).setOAuthToken(driveAccessToken).addView(view).setTitle("Pilih folder utama Foto Karakter").setOrigin(window.location.origin).setCallback(handlePhotoFolderPicker).build();
+  picker.setVisible(true);
+ }});
+}
+async function collectDriveImages(folderId,characterName,apiKey,depth=0){
+ if(depth>8)return [];
+ const entries=await driveList(folderId,apiKey);let result=[];
+ for(const entry of entries){
+  if(entry.mimeType==="application/vnd.google-apps.folder")result=result.concat(await collectDriveImages(entry.id,entry.name,apiKey,depth+1));
+  else if((entry.mimeType||"").startsWith("image/")||/\.(png|jpe?g|webp)$/i.test(entry.name||""))result.push({...entry,character:characterName});
+ }
+ return result;
+}
+async function handlePhotoFolderPicker(data){
+ if(data.action!==google.picker.Action.PICKED)return;
+ const folder=data.docs&&data.docs[0];if(!folder)return;
+ const apiKey=document.getElementById("driveApiKey").value.trim();
+ const status=document.getElementById("magicPhotoStatus");status.textContent="Membaca folder foto karakter dan subfolder...";
+ try{
+  const images=await collectDriveImages(folder.id,folder.name,apiKey);
+  if(!images.length)throw new Error("Tidak ditemukan foto PNG/JPG/WebP di folder tersebut.");
+  driveCharacterImages=[];
+  for(let i=0;i<images.length;i++){
+   const item=images[i];
+   const response=await fetch("https://www.googleapis.com/drive/v3/files/"+encodeURIComponent(item.id)+"?alt=media&key="+encodeURIComponent(apiKey),{headers:{Authorization:"Bearer "+driveAccessToken}});
+   if(!response.ok)throw new Error("Gagal mengambil foto "+item.name+". HTTP "+response.status);
+   const blob=await response.blob();
+   driveCharacterImages.push({...item,blob});
+   if((i+1)%5===0||i+1===images.length)status.textContent="Memuat foto karakter: "+(i+1)+" / "+images.length;
+  }
+  const select=document.getElementById("magicPhotoSelect");select.replaceChildren();
+  const placeholder=document.createElement("option");placeholder.value="";placeholder.textContent="Pilih karakter dan foto";select.appendChild(placeholder);
+  driveCharacterImages.forEach((item,index)=>{const option=document.createElement("option");option.value=String(index);option.textContent=item.character+" — "+item.name;select.appendChild(option);});
+  status.textContent="Berhasil memuat "+driveCharacterImages.length+" foto dari folder Foto Karakter. Pilih foto yang akan dijadikan adegan uji.";
+  magicEstimateData=null;document.getElementById("magicRenderBtn").disabled=true;
+ }catch(error){status.textContent="Gagal membaca foto: "+error.message;console.error(error);}
+}
+async function magicCall(payload){
+ const response=await fetch(API_URL,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
+ const raw=await response.text();let data;try{data=JSON.parse(raw);}catch{throw new Error("Worker memberi respons bukan JSON: "+raw.slice(0,250));}
+ if(!response.ok||data.status!=="success")throw new Error(data.details||data.error||("HTTP "+response.status));
+ return data;
+}
+async function checkMagicAccount(){
+ const status=document.getElementById("magicAccountStatus");status.textContent="Memeriksa akun MagicHour...";
+ try{
+  const data=await magicCall({action:"magic-account"});magicAccountData=data.account;
+  const balance=data.account.credits??data.account.balance??data.account.credit_balance??"tidak ditampilkan";
+  status.textContent="Akun MagicHour terhubung. Saldo kredit: "+balance+". Pemeriksaan ini tidak menggunakan kredit.";
+ }catch(error){status.textContent="Gagal memeriksa saldo: "+error.message;}
+}
+async function estimateMagicRender(){
+ const selected=document.getElementById("magicPhotoSelect").value;
+ const status=document.getElementById("magicEstimateStatus");
+ if(selected===""){status.textContent="Pilih foto karakter terlebih dahulu.";return;}
+ const seconds=Number(document.getElementById("magicSeconds").value);
+ status.textContent="Menghitung estimasi tanpa membuat video...";
+ try{
+  const data=await magicCall({action:"magic-estimate-image-video",seconds});
+  magicEstimateData={...data,photoIndex:Number(selected)};
+  const credits=data.estimate.estimated_credits??data.estimate.credits??"tidak tersedia";
+  status.textContent="Estimasi klip "+seconds+" detik, 480p: "+credits+" kredit. Tidak ada kredit yang dipotong. Periksa saldo dan setujui render hanya jika angkanya sesuai.";
+  document.getElementById("magicRenderBtn").disabled=false;
+ }catch(error){magicEstimateData=null;document.getElementById("magicRenderBtn").disabled=true;status.textContent="Estimasi gagal: "+error.message;}
+}
+async function startMagicRender(){
+ const status=document.getElementById("magicRenderStatus"),button=document.getElementById("magicRenderBtn");
+ if(!magicEstimateData){status.textContent="Hitung estimasi terlebih dahulu.";return;}
+ const item=driveCharacterImages[magicEstimateData.photoIndex];if(!item){status.textContent="Foto pilihan tidak ditemukan. Pilih ulang foto.";return;}
+ const credits=magicEstimateData.estimate.estimated_credits??magicEstimateData.estimate.credits;
+ const approval=window.confirm("Anda menyetujui satu render MagicHour.\n\nFoto: "+item.character+" / "+item.name+"\nDurasi: "+magicEstimateData.seconds+" detik\nEstimasi kredit: "+credits+"\nResolusi: 480p\n\nLanjutkan? Kredit akan dipotong saat proyek dibuat.");
+ if(!approval)return;
+ button.disabled=true;status.textContent="Meminta URL upload foto...";
+ try{
+  const ext=(item.name.split(".").pop()||"jpg").toLowerCase();
+  status.textContent="Mengunggah foto karakter melalui Worker yang aman...";
+  const base64=await fileToBase64(item.blob);
+  const uploaded=await magicCall({action:"magic-upload-image",file_base64:base64,mime_type:item.blob.type||"image/jpeg",extension:ext});
+  if(!uploaded.file_path)throw new Error("MagicHour tidak mengembalikan file_path foto.");
+  status.textContent="Foto terunggah. Mengirim render ke MagicHour...";
+  const prompt=document.getElementById("magicPrompt").value.trim();if(!prompt)throw new Error("Arahan visual masih kosong.");
+  const created=await magicCall({action:"magic-create-image-video",approved:true,image_file_path:uploaded.file_path,prompt,seconds:magicEstimateData.seconds,name:"AI Drama Studio - "+item.character,idempotency_key:(window.crypto&&crypto.randomUUID?crypto.randomUUID():String(Date.now()))});
+  const project=created.project||{};magicLastProjectId=project.id;
+  if(!magicLastProjectId)throw new Error("Render dikirim tetapi ID proyek tidak diterima. Jangan kirim ulang; periksa My Library MagicHour.");
+  localStorage.setItem("aiDramaMagicLastProjectId",magicLastProjectId);
+  status.textContent="Render diterima. ID proyek: "+magicLastProjectId+". Memeriksa status...";
+  await pollMagicProject(magicLastProjectId);
+ }catch(error){status.textContent="Proses berhenti: "+error.message+". Jika render sempat diterima, jangan ulangi sebelum memeriksa proyek di MagicHour.";console.error(error);}
+ finally{button.disabled=false;}
+}
+async function resumeMagicProject(){
+ const id=magicLastProjectId||localStorage.getItem("aiDramaMagicLastProjectId");
+ if(!id){document.getElementById("magicRenderStatus").textContent="Belum ada ID proyek MagicHour yang tersimpan di browser ini.";return;}
+ magicLastProjectId=id;document.getElementById("magicRenderStatus").textContent="Memeriksa proyek tersimpan: "+id;
+ try{await pollMagicProject(id);}catch(error){document.getElementById("magicRenderStatus").textContent="Gagal memeriksa proyek: "+error.message;}
+}
+async function pollMagicProject(id){
+ const status=document.getElementById("magicRenderStatus"),result=document.getElementById("magicProjectResult");
+ for(let attempt=0;attempt<30;attempt++){
+  const data=await magicCall({action:"magic-project-status",project_id:id});const project=data.project||{};
+  const state=project.status||"unknown";status.textContent="Status MagicHour: "+state+" (pemeriksaan "+(attempt+1)+"/30). ID: "+id;
+  if(state==="complete"){
+   const downloads=project.downloads||[];const url=downloads[0]?.url||downloads[0]?.download_url;
+   result.replaceChildren();const panel=document.createElement("div");panel.className="result-panel";const heading=document.createElement("h4");heading.textContent="ADEGAN UJI SELESAI";panel.appendChild(heading);
+   const p=document.createElement("p");p.textContent="ID proyek: "+id+". Kredit terpakai: "+(project.credits_charged??"lihat akun MagicHour");panel.appendChild(p);
+   if(url){const a=document.createElement("a");a.href=url;a.target="_blank";a.rel="noopener";a.textContent="Buka / unduh hasil MP4";a.style.color="#e3c18a";panel.appendChild(a);}
+   result.appendChild(panel);status.textContent="Adegan uji selesai. Simpan ID proyek dan hasil MP4. Belum digabungkan ke film utama.";return;
+  }
+  if(state==="error"||state==="canceled"){status.textContent="Render berakhir dengan status "+state+". Periksa detail proyek di akun MagicHour; jangan otomatis mengulang.";return;}
+  await new Promise(resolve=>setTimeout(resolve,10000));
+ }
+ status.textContent="Pemeriksaan otomatis dihentikan setelah 5 menit. Render dapat tetap berjalan. ID proyek: "+id+". Gunakan pemeriksaan status lagi, jangan membuat render baru.";
 }
 async function handleDrivePicker(data){
  if(data.action!==google.picker.Action.PICKED)return;

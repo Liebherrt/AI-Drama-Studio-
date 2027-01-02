@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>AI Drama Studio V10 — Drive Photo Fix</title>
+<title>AI Drama Studio V11 — Gemini Flow + FFmpeg Final</title>
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 <script src="https://apis.google.com/js/api.js" async defer></script>
 <style>
@@ -61,6 +61,13 @@ textarea{min-height:150px;resize:vertical;line-height:1.6}
 
 footer{text-align:center;color:#666;font-size:11px;padding:25px;border-top:1px solid #25262d}
 @media(max-width:600px){h1{font-size:25px}.grid{grid-template-columns:1fr}.card{padding:14px}.inventory-summary{grid-template-columns:1fr 1fr}.inventory-table th:nth-child(2),.inventory-table td:nth-child(2){max-width:150px;overflow-wrap:anywhere}}
+
+.scene-prompt{background:#101116;border:1px solid #38323a;border-radius:9px;padding:12px;margin-top:10px}
+.scene-prompt textarea{min-height:130px;font-size:12px}
+.scene-upload{margin-top:10px;padding:12px;border:1px dashed #514b54;border-radius:9px}
+.scene-upload input{display:block;width:100%;margin-top:8px;color:#aaa;font-size:12px}
+.progressbar{height:8px;background:#292a33;border-radius:8px;overflow:hidden;margin:10px 0}
+.progressbar div{height:100%;width:0;background:#d8ad62;transition:width .2s}
 </style>
 </head>
 <body>
@@ -159,6 +166,24 @@ footer{text-align:center;color:#666;font-size:11px;padding:25px;border-top:1px s
 <div class="section-title">07 — Hasil Analisis Gemini</div><div class="card">
 <div class="result-top"><h3 style="color:#d8ad62;margin:0">Rancangan Produksi Drama</h3><span>AI ANALYSIS</span></div><div id="result" class="result"></div>
 </div></section>
+
+<section class="section" id="finalFilmSection">
+<div class="section-title">08 — Film Final: Gemini Flow + FFmpeg</div>
+<div class="card">
+<p class="muted"><b>Alur kerja:</b> salin prompt adegan ke Gemini/Google Flow, buat lima klip MP4 dengan foto referensi karakter dari Drive, lalu masukkan kelima klip di bawah. Website akan menyusun dubbing asli berdasarkan urutan dialog yang dicocokkan Gemini dan merangkainya menjadi satu MP4. Langganan Google AI Plus tidak dipanggil sebagai API oleh Worker; pembuatan klip dilakukan di aplikasi Gemini/Flow.</p>
+<div class="result-panel"><h4>Catatan penting</h4><p>Pastikan seluruh 159 audio sudah berhasil ditranskripsi. Klik tombol susun urutan dialog. Rekaman yang tidak cocok atau tanpa durasi tidak akan dimasukkan otomatis agar dialog tidak salah tempat. Simpan hasil kerja di komputer desktop; FFmpeg WebAssembly membutuhkan memori besar.</p></div>
+<div id="scenePromptCards"></div>
+<div class="field"><label>Resolusi ekspor</label><select id="finalResolution"><option value="1280x720">HD 720p — lebih ringan dan disarankan</option><option value="1920x1080">Full HD 1080p — membutuhkan memori lebih besar</option></select></div>
+<button class="btn btn-dark" type="button" style="width:100%;margin-top:12px" onclick="buildProductionOrder()">① SUSUN URUTAN 159 AUDIO DENGAN GEMINI</button>
+<div id="orderStatus" class="status">Urutan dialog belum disusun.</div>
+<div id="orderSummary" class="result"></div>
+<div class="field"><label>Masukkan MP4 adegan 1–5 yang sudah dibuat di Gemini/Flow</label><div id="sceneVideoInputs"></div></div>
+<button class="btn btn-gold" id="assembleFilmBtn" type="button" style="width:100%;margin-top:14px" onclick="assembleFinalFilm()" disabled>② RANGKAI FILM FINAL MP4</button>
+<div class="progressbar"><div id="ffmpegProgress"></div></div>
+<div id="ffmpegStatus" class="status">Menunggu klip animasi dan urutan audio.</div>
+<a id="finalDownload" style="display:none;color:#e3c18a;font-weight:bold;text-align:center;margin-top:14px" download="AI-Drama-Studio-Film-Final.mp4">⬇ UNDUH FILM FINAL MP4</a>
+</div>
+</section>
 
 <section class="card" style="margin-top:35px;border-color:#704343">
 <h3 style="color:#e5a0a0">⚠ PERINGATAN KERAS — HAK CIPTA</h3>
@@ -800,6 +825,143 @@ async function startProduction(){
   resultSection.style.display="block";status.textContent="Gagal: "+error.message;
  }finally{button.disabled=false;button.textContent="✦ MULAI ANALISIS DRAMA";}
 }
+
+
+// ===== AI DRAMA STUDIO V11: scene prompts, Gemini order mapping, FFmpeg assembly =====
+const FINAL_SCENES = [
+ {title:"Adegan 1 — Wisuda atau Wisudaan?",place:"area nongkrong kampus",action:"Sekelompok mahasiswa tingkat akhir berdiskusi panik tentang skripsi, revisi dosen, dan syarat wisuda. Sultan Ucup mengusulkan jalan pintas yang konyol. Komedi situasional, ekspresi wajah jelas, gerak tubuh natural.",cast:"Ahmad Raka, Sultan Ucup, Lim, Bella, Tia, Dinda, Nabila, Santi, Dian, Latipah"},
+ {title:"Adegan 2 — Ritual Skripsi",place:"ruang praktik Mbah Jarkasi",action:"Mbah Jarkasi memulai ritual skripsi yang absurd. Para mahasiswa duduk mengelilingi perlengkapan ritual yang lucu dan aman, saling bereaksi dengan takut, ragu, dan penasaran. Bangun suasana komedi misterius, bukan horor.",cast:"Mbah Jarkasi (Maya), Ahmad Raka, Sultan Ucup, Lim, Bella, Tia, Dinda, Nabila, Santi, Dian, Latipah"},
+ {title:"Adegan 3 — Dukun Mulai Ketar-ketir",place:"ruang praktik Mbah Jarkasi",action:"Ritual menjadi kacau dan Mbah Jarkasi mulai kewalahan. Para mahasiswa saling menyalahkan, panik, dan memperlihatkan kebiasaan buruk mereka. Tempo komedi meningkat dengan reaksi wajah dan gerakan tubuh yang ekspresif.",cast:"Mbah Jarkasi (Maya), Ahmad Raka, Sultan Ucup, Lim, Bella, Tia, Dinda, Nabila, Santi, Dian, Latipah"},
+ {title:"Adegan 4 — Jalan Menuju Wisuda",place:"ruang kerja bersama",action:"Para mahasiswa akhirnya sadar bahwa jalan keluar adalah usaha, disiplin, kerja sama, dan menyelesaikan revisi. Mereka membagi tugas, mengetik, berdiskusi, dan saling membantu dengan semangat baru.",cast:"Ahmad Raka, Sultan Ucup, Lim (peran mahasiswa Maya), Bella, Tia, Dinda, Nabila, Santi, Dian, Latipah"},
+ {title:"Adegan 5 — Akhirnya Wisuda",place:"panggung wisuda kampus",action:"Para mahasiswa tampil bahagia di panggung wisuda. Mereka merayakan keberhasilan setelah perjuangan bersama. Akhiri dengan suasana hangat, lucu, emosional, dan tarian penutup singkat.",cast:"Seluruh mahasiswa dan Mbah Jarkasi bila sesuai penutup naskah"}
+];
+let productionOrderItems=[];
+let finalSceneFiles=[];
+let ffmpegInstance=null;
+let finalFilmUrl=null;
+
+function scenePromptText(scene,index){
+ return `Buat klip animasi 3D sinematik untuk film drama komedi mahasiswa Indonesia. ${scene.title}. Lokasi: ${scene.place}. Adegan: ${scene.action}. Karakter yang mungkin terlihat: ${scene.cast}.\n\nKONSISTENSI WAJAH: gunakan foto referensi yang saya lampirkan untuk setiap karakter; pertahankan identitas wajah, bentuk wajah, rambut, warna kulit, usia visual, dan ciri khas secara konsisten. Jangan menukar wajah antar karakter. Pertahankan kostum yang sama sepanjang adegan.\n\nGAYA: ${document.getElementById('style')?.value||'3D Animated Family Film'}, kualitas film animasi keluarga profesional, ekspresi wajah terbaca, gerak tubuh dan tangan natural, pencahayaan sinematik, kamera stabil dengan gerakan halus, komposisi 16:9 landscape. Dialog dan suara akan ditambahkan terpisah dari rekaman dubbing asli, jadi jangan membuat teks, subtitle, logo, atau musik. Hindari perubahan wajah, anggota tubuh tambahan, karakter ganda, dan perpindahan lokasi yang tidak masuk akal.`;
+}
+function renderFinalSceneInputs(){
+ const prompts=document.getElementById('scenePromptCards');
+ const videos=document.getElementById('sceneVideoInputs');
+ if(!prompts||!videos)return;
+ prompts.replaceChildren();videos.replaceChildren();
+ FINAL_SCENES.forEach((scene,i)=>{
+  const wrap=document.createElement('div');wrap.className='scene-prompt';
+  const h=document.createElement('h4');h.style.color='#e3c18a';h.textContent=scene.title;
+  const p=document.createElement('p');p.className='muted';p.textContent='Lokasi: '+scene.place+' · Klip 16:9';
+  const ta=document.createElement('textarea');ta.id='scenePrompt'+i;ta.value=scenePromptText(scene,i);
+  const copy=document.createElement('button');copy.className='btn btn-dark';copy.type='button';copy.textContent='Salin prompt adegan';copy.style.marginTop='8px';copy.onclick=async()=>{try{await navigator.clipboard.writeText(ta.value);copy.textContent='Prompt tersalin';}catch(e){ta.focus();ta.select();copy.textContent='Pilih teks lalu salin';}};
+  wrap.append(h,p,ta,copy);prompts.appendChild(wrap);
+  const row=document.createElement('div');row.className='scene-upload';
+  const label=document.createElement('label');label.textContent=(i+1)+'. '+scene.title;
+  const input=document.createElement('input');input.type='file';input.accept='video/mp4,video/*';input.id='sceneVideo'+i;
+  input.onchange=()=>{finalSceneFiles[i]=input.files?.[0]||null;updateAssemblyReady();};
+  row.append(label,input);videos.appendChild(row);
+ });
+}
+function updateAssemblyReady(){
+ const all=FINAL_SCENES.every((_,i)=>finalSceneFiles[i] instanceof File);
+ const hasOrder=productionOrderItems.some(x=>x.status==='matched');
+ document.getElementById('assembleFilmBtn').disabled=!(all&&hasOrder);
+}
+async function buildProductionOrder(){
+ const status=document.getElementById('orderStatus');
+ if(!driveAudioRecords.length){status.textContent='Hubungkan Google Drive dan muat folder dubbing terlebih dahulu.';return;}
+ const script=scriptText.value.trim();if(!script){status.textContent='Naskah asli belum tersedia.';return;}
+ const saved=readCheckpoint();
+ const transcriptRecords=driveAudioRecords.map(item=>{
+  const key=audioRecordKey(item);return saved?.records?.[key];
+ }).filter(x=>x&&!x.error&&x.transcript);
+ if(!transcriptRecords.length){status.textContent='Belum ada transkrip audio yang berhasil. Jalankan transkripsi dahulu.';return;}
+ const confirmText='Gemini akan menyusun urutan berdasarkan naskah untuk '+transcriptRecords.length+' transkrip yang sudah tersimpan. Audio tidak dikirim ulang. Lanjutkan?';
+ if(!confirm(confirmText))return;
+ const btn=document.querySelector('#finalFilmSection button[onclick="buildProductionOrder()"]');btn.disabled=true;
+ productionOrderItems=[];
+ try{
+  for(let start=0;start<transcriptRecords.length;start+=30){
+   const batch=transcriptRecords.slice(start,start+30).map(x=>({fileName:x.fileName,characterFolder:x.characterFolder,transcript:x.transcript}));
+   status.textContent='Menyusun urutan dialog: batch '+(Math.floor(start/30)+1)+' / '+Math.ceil(transcriptRecords.length/30)+'...';
+   const data=await callWorker({action:'order-transcripts',script,transcripts:batch});
+   if(!Array.isArray(data.items))throw new Error('Worker tidak mengembalikan daftar urutan dialog.');
+   productionOrderItems.push(...data.items);
+  }
+  const scriptForOrder=scriptText.value.trim();
+  const scriptPos=x=>{const q=String(x.matchedQuote||'').trim();const pos=q?scriptForOrder.indexOf(q):-1;return pos<0?Number.MAX_SAFE_INTEGER:pos;};
+  productionOrderItems.sort((a,b)=>a.sceneNumber-b.sceneNumber||scriptPos(a)-scriptPos(b)||a.dialogueOrder-b.dialogueOrder);
+  const matched=productionOrderItems.filter(x=>x.status==='matched'&&x.sceneNumber>=1&&x.sceneNumber<=5);
+  const unmatched=productionOrderItems.length-matched.length;
+  const counts=FINAL_SCENES.map((s,i)=>matched.filter(x=>x.sceneNumber===i+1).length);
+  const box=document.getElementById('orderSummary');box.replaceChildren();
+  const panel=document.createElement('div');panel.className='result-panel';const h=document.createElement('h4');h.textContent='Hasil urutan dialog';panel.appendChild(h);
+  const p=document.createElement('p');p.textContent='Transkrip dianalisis: '+transcriptRecords.length+'\nDialog cocok dalam 5 adegan: '+matched.length+'\nBelum cocok/di luar lima adegan: '+unmatched+'\n\n'+counts.map((n,i)=>'Adegan '+(i+1)+': '+n+' rekaman').join('\n');panel.appendChild(p);box.appendChild(panel);
+  status.textContent='Urutan selesai. Periksa jumlah rekaman per adegan sebelum ekspor. Audio yang belum cocok tidak dimasukkan.';
+  updateAssemblyReady();
+ }catch(error){status.textContent='Gagal menyusun urutan: '+error.message;}
+ finally{btn.disabled=false;}
+}
+async function loadFFmpeg(){
+ if(ffmpegInstance)return ffmpegInstance;
+ const status=document.getElementById('ffmpegStatus');status.textContent='Memuat mesin FFmpeg WebAssembly...';
+ if(!window.FFmpegWASM){
+  await new Promise((resolve,reject)=>{const s=document.createElement('script');s.src='https://unpkg.com/@ffmpeg/ffmpeg@0.12.10/dist/umd/ffmpeg.js';s.onload=resolve;s.onerror=()=>reject(new Error('Gagal memuat pustaka FFmpeg. Periksa koneksi internet.'));document.head.appendChild(s);});
+ }
+ const {FFmpeg}=window.FFmpegWASM;ffmpegInstance=new FFmpeg();
+ ffmpegInstance.on('progress',({progress})=>{document.getElementById('ffmpegProgress').style.width=Math.max(0,Math.min(100,progress*100))+'%';});
+ ffmpegInstance.on('log',({message})=>{if(message&&/error|failed/i.test(message))console.warn('FFmpeg:',message);});
+ await ffmpegInstance.load({coreURL:'https://unpkg.com/@ffmpeg/core@0.12.6/dist/umd/ffmpeg-core.js'});
+ return ffmpegInstance;
+}
+async function assembleFinalFilm(){
+ const status=document.getElementById('ffmpegStatus'),button=document.getElementById('assembleFilmBtn');
+ const scriptForOrder=scriptText.value.trim();
+ const scriptPos=x=>{const q=String(x.matchedQuote||'').trim();const pos=q?scriptForOrder.indexOf(q):-1;return pos<0?Number.MAX_SAFE_INTEGER:pos;};
+ const matched=productionOrderItems.filter(x=>x.status==='matched'&&x.sceneNumber>=1&&x.sceneNumber<=5).sort((a,b)=>a.sceneNumber-b.sceneNumber||scriptPos(a)-scriptPos(b)||a.dialogueOrder-b.dialogueOrder);
+ if(!FINAL_SCENES.every((_,i)=>finalSceneFiles[i] instanceof File)){status.textContent='Lengkapi lima file MP4 adegan terlebih dahulu.';return;}
+ if(!matched.length){status.textContent='Urutan dialog belum disusun.';return;}
+ const records=[];
+ for(const order of matched){const item=driveAudioRecords.find(x=>x.name===order.fileName&&x.character===order.characterFolder);if(item&&item.file&&item.duration>0)records.push({...order,file:item.file,duration:item.duration});}
+ const counts=FINAL_SCENES.map((_,i)=>records.filter(x=>x.sceneNumber===i+1).length);
+ if(counts.some(n=>n===0)){status.textContent='Ada adegan tanpa audio cocok ('+counts.map((n,i)=>n?'':'adegan '+(i+1)).filter(Boolean).join(', ')+'). Ekspor dihentikan agar film tidak kehilangan bagian cerita.';return;}
+ const missing=matched.length-records.length;
+ const proceed=confirm('Siap merangkai film?\n\nAudio yang akan dipakai: '+records.length+'\nAudio cocok tetapi file tidak ditemukan: '+missing+'\nResolusi: '+document.getElementById('finalResolution').value+'\n\nFFmpeg akan menyusun audio secara berurutan dalam setiap adegan dan mengulang klip visual bila durasi klip lebih pendek daripada dubbing. Lanjutkan?');
+ if(!proceed)return;
+ button.disabled=true;document.getElementById('finalDownload').style.display='none';
+ let ff;
+ try{
+  ff=await loadFFmpeg();status.textContent='Menyiapkan lima video dan '+records.length+' audio dubbing...';
+  const write=async(name,file)=>ff.writeFile(name,new Uint8Array(await file.arrayBuffer()));
+  for(let i=0;i<5;i++){status.textContent='Memuat video adegan '+(i+1)+' / 5...';await write('scene'+i+'.mp4',finalSceneFiles[i]);}
+  const sceneAudio=Array.from({length:5},()=>[]);let audioIndex=0;
+  for(const rec of records){const filename='audio'+String(audioIndex++).padStart(3,'0')+'.'+((rec.file.name.split('.').pop()||'m4a').replace(/[^a-z0-9]/gi,'')||'m4a');await write(filename,rec.file);sceneAudio[rec.sceneNumber-1].push({filename,duration:rec.duration});}
+  const args=[];for(let i=0;i<5;i++)args.push('-stream_loop','-1','-i','scene'+i+'.mp4');
+  const audioInputStart=5;let inputIndex=0;const audioIndexes=Array.from({length:5},()=>[]);
+  for(let s=0;s<5;s++)for(const rec of sceneAudio[s]){args.push('-i',rec.filename);audioIndexes[s].push(audioInputStart+inputIndex++);}
+  const filters=[];const concatParts=[];
+  for(let s=0;s<5;s++){
+   const total=sceneAudio[s].reduce((sum,x)=>sum+x.duration,0);
+   const vLabel='v'+s,aLabel='a'+s;
+   filters.push('['+s+':v]scale='+document.getElementById('finalResolution').value.split('x')[0]+':'+document.getElementById('finalResolution').value.split('x')[1]+':force_original_aspect_ratio=decrease,pad='+document.getElementById('finalResolution').value.split('x').join(':')+':(ow-iw)/2:(oh-ih)/2,fps=25,setsar=1,trim=duration='+total.toFixed(3)+',setpts=PTS-STARTPTS['+vLabel+']');
+   const audioLabels=audioIndexes[s].map((idx,j)=>{const label='as'+s+'_'+j;filters.push('['+idx+':a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo['+label+']');return '['+label+']';});
+   filters.push(audioLabels.join('')+'concat=n='+audioLabels.length+':v=0:a=1,apad,atrim=duration='+total.toFixed(3)+',asetpts=PTS-STARTPTS['+aLabel+']');
+   concatParts.push('['+vLabel+']['+aLabel+']');
+  }
+  filters.push(concatParts.join('')+'concat=n=5:v=1:a=1[outv][outa]');
+  const output='AI-Drama-Studio-Film-Final.mp4';
+  args.push('-filter_complex',filters.join(';'),'-map','[outv]','-map','[outa]','-c:v','libx264','-preset','ultrafast','-crf','23','-pix_fmt','yuv420p','-c:a','aac','-b:a','192k','-movflags','+faststart',output);
+  status.textContent='FFmpeg sedang merangkai film. Jangan tutup tab atau refresh halaman...';
+  await ff.exec(args);
+  const data=await ff.readFile(output);const blob=new Blob([data.buffer],{type:'video/mp4'});
+  if(finalFilmUrl)URL.revokeObjectURL(finalFilmUrl);finalFilmUrl=URL.createObjectURL(blob);
+  const link=document.getElementById('finalDownload');link.href=finalFilmUrl;link.style.display='block';
+  status.textContent='SELESAI. Film MP4 berhasil dirangkai. Putar hasil unduhan untuk memeriksa sinkronisasi dan kelengkapan adegan.';
+ }catch(error){console.error('FINAL ASSEMBLY ERROR',error);status.textContent='Perakitan gagal: '+error.message+'. Coba 720p, tutup tab lain, lalu ulangi. File sumber dan checkpoint transkrip tetap tidak dihapus.';}
+ finally{button.disabled=false;}
+}
+renderFinalSceneInputs();
+
 </script>
 </body>
 </html>

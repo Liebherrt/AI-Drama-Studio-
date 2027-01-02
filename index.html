@@ -55,6 +55,10 @@ textarea{min-height:150px;resize:vertical;line-height:1.6}
 .inventory-table tr:nth-child(even){background:#111219}
 .play-btn{background:#292630;color:#e3c18a;border:1px solid #51432f;border-radius:6px;padding:6px 9px;cursor:pointer}
 .muted{color:#999;font-size:12px;line-height:1.6}
+.transcript-item{background:#101116;border:1px solid #30313a;border-radius:8px;padding:10px;margin-top:8px;font-size:12px;line-height:1.6}
+.transcript-item strong{color:#e3c18a}
+.transcript-error{border-color:#754343}
+
 footer{text-align:center;color:#666;font-size:11px;padding:25px;border-top:1px solid #25262d}
 @media(max-width:600px){h1{font-size:25px}.grid{grid-template-columns:1fr}.card{padding:14px}.inventory-summary{grid-template-columns:1fr 1fr}.inventory-table th:nth-child(2),.inventory-table td:nth-child(2){max-width:150px;overflow-wrap:anywhere}}
 </style>
@@ -101,12 +105,24 @@ footer{text-align:center;color:#666;font-size:11px;padding:25px;border-top:1px s
 </div>
 </section>
 
+<section class="section" id="transcriptionSection">
+<div class="section-title">03 — Transkripsi & Pencocokan Dialog</div>
+<div class="card">
+<div class="muted">Setelah 159 audio berhasil dimuat dari Google Drive dan naskah tersedia, jalankan uji transkripsi. Audio dikirim satu per satu ke Gemini melalui Worker. Hasilnya kemudian dicocokkan dengan naskah asli dalam batch maksimal 30 rekaman.</div>
+<button id="transcribeBtn" class="btn btn-gold" type="button" style="width:100%;margin-top:14px" onclick="startAudioTranscription()">🎙️ TRANSKRIPSI & COCOKKAN AUDIO</button>
+<div id="transcriptionStatus" class="status">Menunggu naskah dan inventaris audio.</div>
+<div id="transcriptionProgress" class="muted" style="margin-top:8px"></div>
+<div id="transcriptionResults" class="result" style="margin-top:12px"></div>
+<button id="downloadTranscriptBtn" class="btn btn-dark" type="button" style="width:100%;margin-top:12px;display:none" onclick="downloadTranscriptReport()">⬇ Unduh Laporan Transkrip (.txt)</button>
+</div>
+</section>
+
 <section class="section">
-<div class="section-title">03 — Pengaturan Karakter</div>
+<div class="section-title">04 — Pengaturan Karakter</div>
 <div class="card"><div id="characters"></div><button class="btn btn-dark add" onclick="addCharacter()">＋ Tambah Karakter</button></div>
 </section>
 <section class="section">
-<div class="section-title">04 — Pengaturan Produksi</div>
+<div class="section-title">05 — Pengaturan Produksi</div>
 <div class="card">
 <div class="field"><label>Gaya Visual</label><select id="style"><option>3D Animated Family Film</option><option>3D Cinematic Realistic</option><option>Stylized 3D Animation</option></select></div>
 <div class="grid">
@@ -118,7 +134,7 @@ footer{text-align:center;color:#666;font-size:11px;padding:25px;border-top:1px s
 </section>
 <section class="section"><button id="produceBtn" class="btn btn-gold produce" onclick="startProduction()">✦ MULAI ANALISIS DRAMA</button><div class="status" id="status">Studio siap menerima materi produksi.</div></section>
 <section class="section" id="resultSection" style="display:none">
-<div class="section-title">05 — Hasil Analisis Gemini</div><div class="card">
+<div class="section-title">06 — Hasil Analisis Gemini</div><div class="card">
 <div class="result-top"><h3 style="color:#d8ad62;margin:0">Rancangan Produksi Drama</h3><span>AI ANALYSIS</span></div><div id="result" class="result"></div>
 </div></section>
 
@@ -326,6 +342,117 @@ window.addEventListener("load",()=>{
  const savedKey=localStorage.getItem("aiDramaGoogleApiKey"),field=document.getElementById("driveApiKey");
  if(field&&savedKey)field.value=savedKey;
 });
+
+let audioTranscripts = [];
+let matchingReports = [];
+let transcriptionRunning = false;
+
+function fileToBase64(file){
+ return new Promise((resolve,reject)=>{
+  const reader=new FileReader();
+  reader.onload=()=>{const value=String(reader.result||"");const comma=value.indexOf(",");resolve(comma>=0?value.slice(comma+1):value);};
+  reader.onerror=()=>reject(new Error("Gagal membaca file audio: "+file.name));
+  reader.readAsDataURL(file);
+ });
+}
+async function callWorker(payload){
+ const response=await fetch(API_URL,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
+ const raw=await response.text();let data;
+ try{data=JSON.parse(raw);}catch{throw new Error("Respons Worker bukan JSON: "+raw.slice(0,250));}
+ if(!response.ok||data.status!=="success")throw new Error(data.details||data.error||("HTTP "+response.status));
+ return data;
+}
+function showTranscriptionProgress(message){
+ document.getElementById("transcriptionProgress").textContent=message;
+}
+function renderTranscriptionResults(){
+ const box=document.getElementById("transcriptionResults");box.replaceChildren();
+ audioTranscripts.forEach((item,index)=>{
+  const panel=document.createElement("div");panel.className="transcript-item"+(item.error?" transcript-error":"");
+  const title=document.createElement("strong");title.textContent=(index+1)+". "+item.character+" / "+item.fileName;
+  const body=document.createElement("div");body.style.whiteSpace="pre-wrap";body.textContent=item.error?"GAGAL: "+item.error:item.transcript;
+  panel.append(title,body);box.appendChild(panel);
+ });
+ matchingReports.forEach((report,index)=>{
+  const panel=document.createElement("div");panel.className="result-panel";
+  const heading=document.createElement("h4");heading.textContent="Laporan Pencocokan — Batch "+(index+1);
+  const body=document.createElement("div");body.className="result-content";body.textContent=report;
+  panel.append(heading,body);box.appendChild(panel);
+ });
+}
+async function startAudioTranscription(){
+ if(transcriptionRunning)return;
+ const script=scriptText.value.trim();
+ if(!script){document.getElementById("transcriptionStatus").textContent="Masukkan atau upload naskah asli terlebih dahulu.";return;}
+ if(!driveAudioRecords.length){document.getElementById("transcriptionStatus").textContent="Belum ada audio Google Drive di sesi browser. Hubungkan Drive dan muat folder dubbing terlebih dahulu.";return;}
+ const oversized=driveAudioRecords.filter(x=>x.file.size>13*1024*1024);
+ if(oversized.length){
+  document.getElementById("transcriptionStatus").textContent="Ada "+oversized.length+" file lebih besar dari sekitar 13 MB. Proses dihentikan agar tidak gagal berulang. Kompres atau pecah file tersebut terlebih dahulu.";
+  return;
+ }
+ const confirmed=window.confirm("Mulai transkripsi "+driveAudioRecords.length+" file audio? File akan dikirim satu per satu ke Gemini. Penggunaan API dapat menghabiskan kuota gratis atau menimbulkan biaya jika kuota berbayar aktif. Disarankan uji dengan satu file terlebih dahulu.");
+ if(!confirmed)return;
+ transcriptionRunning=true;
+ const button=document.getElementById("transcribeBtn");button.disabled=true;button.textContent="SEDANG MEMPROSES...";
+ document.getElementById("transcriptionStatus").textContent="Memulai transkripsi. Jangan tutup halaman ini.";
+ document.getElementById("downloadTranscriptBtn").style.display="none";
+ audioTranscripts=[];matchingReports=[];
+ try{
+  for(let i=0;i<driveAudioRecords.length;i++){
+   const item=driveAudioRecords[i];
+   showTranscriptionProgress("Transkripsi audio "+(i+1)+" / "+driveAudioRecords.length+": "+item.name);
+   try{
+    const base64=await fileToBase64(item.file);
+    const data=await callWorker({action:"transcribe-audio",audioBase64:base64,mimeType:item.file.type||"audio/mp4",fileName:item.name,characterFolder:item.character});
+    audioTranscripts.push({fileName:item.name,characterFolder:item.character,transcript:data.transcript,model:data.model});
+   }catch(error){
+    audioTranscripts.push({fileName:item.name,characterFolder:item.character,error:error.message,transcript:""});
+   }
+   document.getElementById("transcriptionStatus").textContent="Transkripsi selesai: "+(i+1)+" / "+driveAudioRecords.length+" file. Berhasil "+audioTranscripts.filter(x=>!x.error).length+", gagal "+audioTranscripts.filter(x=>x.error).length+".";
+   if((i+1)%5===0||i+1===driveAudioRecords.length)renderTranscriptionResults();
+  }
+  const valid=audioTranscripts.filter(x=>!x.error&&x.transcript);
+  if(!valid.length)throw new Error("Tidak ada transkripsi yang berhasil. Periksa model Gemini, kuota API, dan format audio.");
+  document.getElementById("transcriptionStatus").textContent="Transkripsi selesai. Mencocokkan "+valid.length+" hasil dengan naskah...";
+  for(let start=0;start<valid.length;start+=30){
+   const batch=valid.slice(start,start+30).map(x=>({fileName:x.fileName,characterFolder:x.characterFolder,transcript:x.transcript}));
+   showTranscriptionProgress("Pencocokan batch "+(Math.floor(start/30)+1)+" / "+Math.ceil(valid.length/30)+" ("+batch.length+" rekaman)");
+   const data=await callWorker({action:"match-transcripts",script,transcripts:batch});
+   matchingReports.push(data.matchingReport);
+   renderTranscriptionResults();
+  }
+  document.getElementById("transcriptionStatus").textContent="Selesai. "+valid.length+" audio berhasil ditranskripsikan; "+(audioTranscripts.length-valid.length)+" gagal. Laporan pencocokan tersedia di bawah.";
+  document.getElementById("downloadTranscriptBtn").style.display="block";
+ }catch(error){
+  console.error("TRANSCRIPTION ERROR:",error);
+  document.getElementById("transcriptionStatus").textContent="Proses berhenti: "+error.message+" Hasil transkripsi yang sudah selesai tetap tersedia di halaman ini.";
+  renderTranscriptionResults();
+  if(audioTranscripts.length)document.getElementById("downloadTranscriptBtn").style.display="block";
+ }finally{
+  transcriptionRunning=false;button.disabled=false;button.textContent="🎙️ TRANSKRIPSI & COCOKKAN AUDIO";
+ }
+}
+function downloadTranscriptReport(){
+ const lines=["AI DRAMA STUDIO — LAPORAN TRANSKRIPSI AUDIO","Tanggal: "+new Date().toLocaleString("id-ID"),""];
+ audioTranscripts.forEach((item,index)=>{
+  lines.push("==================================================");
+  lines.push((index+1)+". "+item.fileName);
+  lines.push("Folder/peran: "+item.characterFolder);
+  lines.push(item.error?"STATUS: GAGAL — "+item.error:"TRANSKRIP:\n"+item.transcript);
+  lines.push("");
+ });
+ matchingReports.forEach((report,index)=>{
+  lines.push("==================================================");
+  lines.push("LAPORAN PENCOCOKAN BATCH "+(index+1));
+  lines.push(report);
+  lines.push("");
+ });
+ const blob=new Blob([lines.join("\n")],{type:"text/plain;charset=utf-8"});
+ const url=URL.createObjectURL(blob);const a=document.createElement("a");
+ a.href=url;a.download="AI-Drama-Studio-Laporan-Transkrip.txt";a.click();
+ setTimeout(()=>URL.revokeObjectURL(url),1500);
+}
+
 function renderStoryboard(content){
  const resultBox=document.getElementById("result");resultBox.replaceChildren();
  const lines=content.split(/\r?\n/);let currentPanel=null,currentContent=null;

@@ -75,8 +75,8 @@ footer{text-align:center;color:#666;font-size:11px;padding:25px;border-top:1px s
 <section class="section">
 <div class="section-title">01 — Materi Drama</div>
 <div class="card">
-<div class="upload"><div class="upload-icon">📄</div><strong>Upload Naskah Drama</strong><p>Format TXT untuk analisis pada versi ini</p>
-<label for="scriptFile">Pilih Naskah TXT</label><input id="scriptFile" type="file" accept=".txt,text/plain"><div id="scriptName" class="file-name"></div></div>
+<div class="upload"><div class="upload-icon">📄</div><strong>Upload Naskah Drama</strong><p>Format PDF atau TXT. PDF berbasis teks dapat dibaca otomatis.</p>
+<label for="scriptFile">Pilih Naskah PDF / TXT</label><input id="scriptFile" type="file" accept=".pdf,application/pdf,.txt,text/plain"><div id="scriptName" class="file-name"></div></div>
 <div class="field"><label>Atau tempel naskah langsung di sini</label><textarea id="scriptText" placeholder="Tempel seluruh naskah drama di sini..."></textarea></div>
 <div class="upload" style="margin-top:15px"><div class="upload-icon">🎙️</div><strong>File Dubbing Lokal</strong><p>Pilih satu atau beberapa rekaman dialog</p>
 <label for="audio">Pilih Audio</label><input id="audio" type="file" accept="audio/*" multiple><div id="audioName" class="file-name"></div></div>
@@ -109,6 +109,7 @@ footer{text-align:center;color:#666;font-size:11px;padding:25px;border-top:1px s
 <div class="section-title">03 — Transkripsi & Pencocokan Dialog</div>
 <div class="card">
 <div class="muted">Setelah 159 audio berhasil dimuat dari Google Drive dan naskah tersedia, jalankan uji transkripsi. Audio dikirim satu per satu ke Gemini melalui Worker. Hasilnya kemudian dicocokkan dengan naskah asli dalam batch maksimal 30 rekaman.</div>
+<label style="display:flex;align-items:center;gap:9px;margin-top:14px;color:#e3c18a;font-size:13px"><input id="testOneAudio" type="checkbox" checked style="width:17px;height:17px"> Mode uji aman: proses 1 audio pertama saja</label>
 <button id="transcribeBtn" class="btn btn-gold" type="button" style="width:100%;margin-top:14px" onclick="startAudioTranscription()">🎙️ TRANSKRIPSI & COCOKKAN AUDIO</button>
 <div id="transcriptionStatus" class="status">Menunggu naskah dan inventaris audio.</div>
 <div id="transcriptionProgress" class="muted" style="margin-top:8px"></div>
@@ -148,6 +149,7 @@ footer{text-align:center;color:#666;font-size:11px;padding:25px;border-top:1px s
 </main>
 <footer><strong>AI DRAMA STUDIO</strong><p>© 2027 Sultan Shaladin. All Rights Reserved.</p><p>Created and owned by Sultan Shaladin.</p></footer>
 
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 <script>
 const API_URL = "https://ai-drama-api.sultanshaladin2k.workers.dev/";
 const GOOGLE_CLIENT_ID = "92185788341-hb0llgu4qkpn237p8jgg5mkjp3g98i14.apps.googleusercontent.com";
@@ -162,8 +164,33 @@ let driveAudioRecords = [], previewUrls = [];
 
 scriptFile.addEventListener("change", async () => {
  const file=scriptFile.files[0]; if(!file)return;
- document.getElementById("scriptName").textContent=file.name;
- scriptText.value=await file.text();
+ const nameBox=document.getElementById("scriptName");
+ nameBox.textContent="Membaca "+file.name+"...";
+ try{
+  if(file.name.toLowerCase().endsWith(".pdf")||file.type==="application/pdf"){
+   if(!window.pdfjsLib)throw new Error("Mesin pembaca PDF belum termuat. Periksa koneksi internet lalu refresh halaman.");
+   pdfjsLib.GlobalWorkerOptions.workerSrc="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+   const bytes=await file.arrayBuffer();
+   const pdf=await pdfjsLib.getDocument({data:new Uint8Array(bytes)}).promise;
+   const pages=[];
+   for(let pageNo=1;pageNo<=pdf.numPages;pageNo++){
+    const page=await pdf.getPage(pageNo);
+    const content=await page.getTextContent();
+    const line=content.items.map(item=>item.str||"").join(" ");
+    pages.push("HALAMAN "+pageNo+"\\n"+line);
+   }
+   const extracted=pages.join("\\n\\n").trim();
+   if(!extracted)throw new Error("PDF tidak memiliki teks yang dapat diekstrak. Kemungkinan PDF berupa hasil scan/gambar; perlu OCR atau versi PDF yang teksnya bisa diseleksi.");
+   scriptText.value=extracted;
+   nameBox.textContent="Berhasil membaca PDF: "+file.name+" ("+pdf.numPages+" halaman, "+extracted.length.toLocaleString("id-ID")+" karakter teks)";
+  }else{
+   scriptText.value=await file.text();
+   nameBox.textContent="Berhasil membaca TXT: "+file.name;
+  }
+ }catch(error){
+  nameBox.textContent="Gagal membaca naskah: "+error.message;
+  console.error("SCRIPT FILE ERROR:",error);
+ }
 });
 audioInput.addEventListener("change",()=>{
  const files=[...audioInput.files];
@@ -385,12 +412,14 @@ async function startAudioTranscription(){
  const script=scriptText.value.trim();
  if(!script){document.getElementById("transcriptionStatus").textContent="Masukkan atau upload naskah asli terlebih dahulu.";return;}
  if(!driveAudioRecords.length){document.getElementById("transcriptionStatus").textContent="Belum ada audio Google Drive di sesi browser. Hubungkan Drive dan muat folder dubbing terlebih dahulu.";return;}
- const oversized=driveAudioRecords.filter(x=>x.file.size>13*1024*1024);
+ const testOne=document.getElementById("testOneAudio").checked;
+ const recordsToProcess=testOne?driveAudioRecords.slice(0,1):driveAudioRecords;
+ const oversized=recordsToProcess.filter(x=>x.file.size>13*1024*1024);
  if(oversized.length){
   document.getElementById("transcriptionStatus").textContent="Ada "+oversized.length+" file lebih besar dari sekitar 13 MB. Proses dihentikan agar tidak gagal berulang. Kompres atau pecah file tersebut terlebih dahulu.";
   return;
  }
- const confirmed=window.confirm("Mulai transkripsi "+driveAudioRecords.length+" file audio? File akan dikirim satu per satu ke Gemini. Penggunaan API dapat menghabiskan kuota gratis atau menimbulkan biaya jika kuota berbayar aktif. Disarankan uji dengan satu file terlebih dahulu.");
+ const confirmed=window.confirm("Mulai transkripsi "+recordsToProcess.length+" file audio? File akan dikirim satu per satu ke Gemini. Penggunaan API dapat menghabiskan kuota gratis atau menimbulkan biaya jika kuota berbayar aktif. Disarankan uji dengan satu file terlebih dahulu.");
  if(!confirmed)return;
  transcriptionRunning=true;
  const button=document.getElementById("transcribeBtn");button.disabled=true;button.textContent="SEDANG MEMPROSES...";
@@ -398,9 +427,9 @@ async function startAudioTranscription(){
  document.getElementById("downloadTranscriptBtn").style.display="none";
  audioTranscripts=[];matchingReports=[];
  try{
-  for(let i=0;i<driveAudioRecords.length;i++){
-   const item=driveAudioRecords[i];
-   showTranscriptionProgress("Transkripsi audio "+(i+1)+" / "+driveAudioRecords.length+": "+item.name);
+  for(let i=0;i<recordsToProcess.length;i++){
+   const item=recordsToProcess[i];
+   showTranscriptionProgress("Transkripsi audio "+(i+1)+" / "+recordsToProcess.length+": "+item.name);
    try{
     const base64=await fileToBase64(item.file);
     const data=await callWorker({action:"transcribe-audio",audioBase64:base64,mimeType:item.file.type||"audio/mp4",fileName:item.name,characterFolder:item.character});
@@ -408,8 +437,8 @@ async function startAudioTranscription(){
    }catch(error){
     audioTranscripts.push({fileName:item.name,characterFolder:item.character,error:error.message,transcript:""});
    }
-   document.getElementById("transcriptionStatus").textContent="Transkripsi selesai: "+(i+1)+" / "+driveAudioRecords.length+" file. Berhasil "+audioTranscripts.filter(x=>!x.error).length+", gagal "+audioTranscripts.filter(x=>x.error).length+".";
-   if((i+1)%5===0||i+1===driveAudioRecords.length)renderTranscriptionResults();
+   document.getElementById("transcriptionStatus").textContent="Transkripsi selesai: "+(i+1)+" / "+recordsToProcess.length+" file. Berhasil "+audioTranscripts.filter(x=>!x.error).length+", gagal "+audioTranscripts.filter(x=>x.error).length+".";
+   if((i+1)%5===0||i+1===recordsToProcess.length)renderTranscriptionResults();
   }
   const valid=audioTranscripts.filter(x=>!x.error&&x.transcript);
   if(!valid.length)throw new Error("Tidak ada transkripsi yang berhasil. Periksa model Gemini, kuota API, dan format audio.");

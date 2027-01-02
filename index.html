@@ -118,6 +118,7 @@ footer{text-align:center;color:#666;font-size:11px;padding:25px;border-top:1px s
 <div class="muted">Setelah 159 audio berhasil dimuat dari Google Drive dan naskah tersedia, jalankan uji transkripsi. Audio dikirim satu per satu ke Gemini melalui Worker. Hasil setiap audio dan laporan pencocokan disimpan otomatis di browser agar proses dapat dilanjutkan setelah terputus. Pencocokan dilakukan dalam batch maksimal 30 rekaman.</div>
 <label style="display:flex;align-items:center;gap:9px;margin-top:14px;color:#e3c18a;font-size:13px"><input id="testOneAudio" type="checkbox" checked style="width:17px;height:17px"> Mode uji aman: proses 1 audio pertama saja</label>
 <button id="transcribeBtn" class="btn btn-gold" type="button" style="width:100%;margin-top:14px" onclick="startAudioTranscription()">🎙️ TRANSKRIPSI & COCOKKAN AUDIO</button>
+<button id="matchOnlyBtn" class="btn btn-dark" type="button" style="width:100%;margin-top:10px" onclick="resumeDialogMatchingOnly()">🔎 LANJUTKAN PENCOCOKAN DIALOG SAJA</button>
 <div id="transcriptionStatus" class="status">Menunggu naskah dan inventaris audio.</div>
 <div id="transcriptionProgress" class="muted" style="margin-top:8px"></div>
 <div id="transcriptionResults" class="result" style="margin-top:12px"></div>
@@ -791,6 +792,129 @@ async function startAudioTranscription(){
   transcriptionRunning=false;button.disabled=false;button.textContent="🎙️ LANJUTKAN / TRANSKRIPSI AUDIO";
  }
 }
+
+// ===== V12 FIX: LANJUTKAN PENCOCOKAN DIALOG TANPA TRANSKRIPSI ULANG =====
+async function resumeDialogMatchingOnly(){
+ if(transcriptionRunning)return;
+ const status=document.getElementById("transcriptionStatus");
+ const button=document.getElementById("matchOnlyBtn");
+ const script=scriptText.value.trim();
+
+ if(!script){
+  status.textContent="Masukkan atau upload naskah asli terlebih dahulu.";
+  return;
+ }
+ if(!driveAudioRecords.length){
+  status.textContent="Hubungkan Google Drive dan muat folder dubbing terlebih dahulu. Jangan jalankan transkripsi ulang.";
+  return;
+ }
+
+ const scriptId=scriptCheckpointId(script);
+ const saved=readCheckpoint();
+ if(!saved||saved.scriptId!==scriptId){
+  status.textContent="Checkpoint untuk naskah ini tidak ditemukan. Tidak ada transkripsi yang diubah.";
+  return;
+ }
+ activeCheckpoint=saved;
+ const valid=driveAudioRecords
+  .map(item=>activeCheckpoint.records?.[audioRecordKey(item)])
+  .filter(record=>record&&!record.error&&record.transcript);
+
+ if(!valid.length){
+  status.textContent="Belum ditemukan transkrip berhasil di checkpoint. Pencocokan tidak dapat dijalankan.";
+  return;
+ }
+
+ const batches=[];
+ for(let start=0;start<valid.length;start+=30){
+  const records=valid.slice(start,start+30);
+  const batchKey=stableHash(scriptId+"|"+records.map(x=>x.key).join("|"));
+  if(!activeCheckpoint.matching?.[batchKey]?.report){
+   batches.push({records,batchKey,batchNumber:Math.floor(start/30)+1});
+  }
+ }
+ const totalBatches=Math.ceil(valid.length/30);
+ if(!batches.length){
+  matchingReports=Object.values(activeCheckpoint.matching||{}).map(x=>x.report).filter(Boolean);
+  audioTranscripts=driveAudioRecords.map(x=>activeCheckpoint.records?.[audioRecordKey(x)]).filter(Boolean);
+  renderTranscriptionResults();
+  status.textContent="Semua batch pencocokan untuk "+valid.length+" transkrip berhasil sudah tersimpan. Tidak perlu mengulang proses.";
+  document.getElementById("downloadTranscriptBtn").style.display="block";
+  return;
+ }
+
+ const approved=window.confirm(
+  "Lanjutkan pencocokan dialog saja?\n\n"+
+  "Transkrip berhasil tersimpan: "+valid.length+"\n"+
+  "Total batch: "+totalBatches+" (maksimal 30 transkrip per batch)\n"+
+  "Batch yang belum tersimpan: "+batches.map(x=>x.batchNumber).join(", ")+"\n\n"+
+  "Audio TIDAK dikirim ulang dan transkripsi TIDAK diulang. "+
+  "Permintaan pencocokan tetap menggunakan kuota API Gemini. Lanjutkan?"
+ );
+ if(!approved)return;
+
+ transcriptionRunning=true;
+ button.disabled=true;
+ button.textContent="SEDANG MENCOCOKKAN...";
+ const transcribeButton=document.getElementById("transcribeBtn");
+ transcribeButton.disabled=true;
+ try{
+  for(let i=0;i<batches.length;i++){
+   const batchInfo=batches[i];
+   const payload=batchInfo.records.map(x=>({
+    fileName:x.fileName,
+    characterFolder:x.characterFolder,
+    transcript:x.transcript
+   }));
+   status.textContent="Pencocokan dialog saja: batch "+batchInfo.batchNumber+" dari "+totalBatches+
+    ". Batch tersisa dalam sesi ini: "+(batches.length-i)+".";
+   showTranscriptionProgress("Mengirim "+payload.length+" transkrip tersimpan ke pencocokan Gemini. Audio tidak dikirim ulang.");
+   const data=await callWorkerResilient({
+    action:"match-transcripts",
+    script,
+    transcripts:payload
+   },"pencocokan batch "+batchInfo.batchNumber);
+
+   if(typeof data.matchingReport!=="string"||!data.matchingReport.trim()){
+    throw new Error("Worker tidak mengembalikan laporan pencocokan untuk batch "+batchInfo.batchNumber+".");
+   }
+   activeCheckpoint.matching=activeCheckpoint.matching||{};
+   activeCheckpoint.matching[batchInfo.batchKey]={
+    report:data.matchingReport,
+    files:payload.map(x=>x.fileName),
+    savedAt:new Date().toISOString()
+   };
+   saveCheckpoint();
+
+   matchingReports=Object.values(activeCheckpoint.matching||{}).map(x=>x.report).filter(Boolean);
+   renderTranscriptionResults();
+   status.textContent="Batch "+batchInfo.batchNumber+" berhasil dicocokkan dan checkpoint tersimpan. "+
+    (i+1)+" dari "+batches.length+" batch tertunda selesai.";
+  }
+
+  matchingReports=Object.values(activeCheckpoint.matching||{}).map(x=>x.report).filter(Boolean);
+  audioTranscripts=driveAudioRecords.map(x=>activeCheckpoint.records?.[audioRecordKey(x)]).filter(Boolean);
+  renderTranscriptionResults();
+  document.getElementById("downloadTranscriptBtn").style.display="block";
+  status.textContent="Pencocokan selesai. "+valid.length+" transkrip berhasil tersimpan; "+
+   matchingReports.length+" laporan batch pencocokan tersedia. Tidak ada audio yang ditranskripsi ulang.";
+  showTranscriptionProgress("Semua batch yang tertunda telah diproses. Checkpoint tersimpan di browser.");
+ }catch(error){
+  console.error("MATCH-ONLY ERROR:",error);
+  matchingReports=Object.values(activeCheckpoint.matching||{}).map(x=>x.report).filter(Boolean);
+  audioTranscripts=driveAudioRecords.map(x=>activeCheckpoint.records?.[audioRecordKey(x)]).filter(Boolean);
+  renderTranscriptionResults();
+  document.getElementById("downloadTranscriptBtn").style.display="block";
+  status.textContent="Pencocokan berhenti: "+error.message+
+   " Hasil batch yang sudah selesai tetap tersimpan. Tekan tombol pencocokan dialog saja lagi setelah kuota tersedia.";
+ }finally{
+  transcriptionRunning=false;
+  button.disabled=false;
+  button.textContent="🔎 LANJUTKAN PENCOCOKAN DIALOG SAJA";
+  transcribeButton.disabled=false;
+ }
+}
+
 function downloadTranscriptReport(){
  const lines=["AI DRAMA STUDIO — LAPORAN TRANSKRIPSI AUDIO","Tanggal: "+new Date().toLocaleString("id-ID"),""];
  audioTranscripts.forEach((item,index)=>{

@@ -481,7 +481,9 @@ async function handlePhotoFolderPicker(data){
   const select=document.getElementById("magicPhotoSelect");select.replaceChildren();
   const placeholder=document.createElement("option");placeholder.value="";placeholder.textContent="Pilih karakter dan foto";select.appendChild(placeholder);
   driveCharacterImages.forEach((item,index)=>{const option=document.createElement("option");option.value=String(index);option.textContent=item.character+" — "+item.name;select.appendChild(option);});
-  status.textContent="Berhasil memuat "+driveCharacterImages.length+" foto dari folder Foto Karakter. Pilih foto yang akan dijadikan adegan uji.";
+  const geminiSelect=document.getElementById("geminiCharacterPhoto");
+  if(geminiSelect){geminiSelect.replaceChildren();const first=document.createElement("option");first.value="";first.textContent="Pilih foto pemeran";geminiSelect.appendChild(first);driveCharacterImages.forEach((item,index)=>{const option=document.createElement("option");option.value=String(index);option.textContent=item.character+" — "+item.name;geminiSelect.appendChild(option);});}
+  status.textContent="Berhasil memuat "+driveCharacterImages.length+" foto dari folder Foto Karakter. Foto tersedia untuk MagicHour dan Gemini.";
   magicEstimateData=null;document.getElementById("magicRenderBtn").disabled=true;
  }catch(error){status.textContent="Gagal membaca foto: "+error.message;console.error(error);}
 }

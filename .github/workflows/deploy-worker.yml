@@ -2,6 +2,12 @@ name: Deploy AI Drama Studio Worker
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - "src/index.js"
+      - ".github/workflows/deploy-worker.yml"
 
 jobs:
   deploy:

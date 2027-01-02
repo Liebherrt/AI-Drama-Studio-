@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>AI Drama Studio V9</title>
+<title>AI Drama Studio V10 — Drive Photo Fix</title>
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 <script src="https://apis.google.com/js/api.js" async defer></script>
 <style>
@@ -80,7 +80,7 @@ footer{text-align:center;color:#666;font-size:11px;padding:25px;border-top:1px s
 <div class="field"><label>Atau tempel naskah langsung di sini</label><textarea id="scriptText" placeholder="Tempel seluruh naskah drama di sini..."></textarea></div>
 <div class="upload" style="margin-top:15px"><div class="upload-icon">🎙️</div><strong>File Dubbing Lokal</strong><p>Pilih satu atau beberapa rekaman dialog</p>
 <label for="audio">Pilih Audio</label><input id="audio" type="file" accept="audio/*" multiple><div id="audioName" class="file-name"></div></div>
-<div class="upload" style="margin-top:15px"><div class="upload-icon">☁️</div><strong>Ambil Dubbing dari Google Drive</strong><p>Pilih folder utama yang berisi subfolder berdasarkan nama karakter.</p>
+<div class="upload" style="margin-top:15px"><div class="upload-icon">☁️</div><strong>Ambil Dubbing dan Foto Karakter dari Google Drive</strong><p>Pilih folder utama yang berisi subfolder berdasarkan nama karakter.</p>
 <div class="field" style="text-align:left"><label for="driveApiKey">Google API Key</label><input id="driveApiKey" type="text" placeholder="Tempel Google API Key di sini" autocomplete="off"></div>
 <button id="connectDriveBtn" class="btn btn-gold" type="button" style="margin-top:12px;width:100%" onclick="connectGoogleDrive()">Hubungkan Google Drive</button>
 <div id="driveStatus" class="file-name"></div><div id="driveFiles" style="font-size:12px;color:#bbb;text-align:left;margin-top:8px;white-space:pre-wrap"></div>
@@ -263,34 +263,69 @@ async function generateCharacterProfiles(){
 }
 
 function driveMessage(message){document.getElementById("driveStatus").textContent=message;}
+function photoMessage(message){document.getElementById("magicPhotoStatus").textContent=message;}
+function driveApiKey(){
+ const field=document.getElementById("driveApiKey");
+ const key=(field?.value||localStorage.getItem("aiDramaGoogleApiKey")||"").trim();
+ if(field&&key)field.value=key;
+ return key;
+}
+function requestDriveAccess(onGranted,statusElement,promptMode=""){
+ const apiKey=driveApiKey();
+ if(!apiKey){statusElement.textContent="Masukkan Google API Key di bagian Dubbing terlebih dahulu.";return;}
+ if(!window.google?.accounts?.oauth2){statusElement.textContent="Login Google belum selesai dimuat. Tunggu beberapa detik lalu coba lagi.";return;}
+ if(!window.gapi){statusElement.textContent="Google API belum selesai dimuat. Tunggu beberapa detik lalu coba lagi.";return;}
+ try{
+  driveTokenClient=google.accounts.oauth2.initTokenClient({
+   client_id:GOOGLE_CLIENT_ID,
+   scope:DRIVE_SCOPE,
+   callback:(tokenResponse)=>{
+    if(tokenResponse.error||!tokenResponse.access_token){
+     statusElement.textContent="Izin Google Drive belum diberikan. Tekan Hubungkan Google Drive pada bagian Dubbing, lalu izinkan akses.";
+     return;
+    }
+    driveAccessToken=tokenResponse.access_token;
+    onGranted(apiKey);
+   },
+   error_callback:(error)=>{
+    statusElement.textContent="Jendela izin Google tidak dapat dibuka: "+(error?.message||error?.type||"kesalahan OAuth");
+   }
+  });
+  statusElement.textContent="Meminta izin membaca Google Drive...";
+  driveTokenClient.requestAccessToken({prompt:promptMode});
+ }catch(error){statusElement.textContent="Tidak dapat memulai koneksi Google Drive: "+error.message;}
+}
 function connectGoogleDrive(){
- const apiKey=document.getElementById("driveApiKey").value.trim();
- if(!apiKey){driveMessage("Masukkan Google API Key terlebih dahulu.");return;}
- if(!window.google||!google.accounts||!google.accounts.oauth2){driveMessage("Login Google belum selesai dimuat. Muat ulang halaman dan coba lagi.");return;}
- if(!window.gapi){driveMessage("Google API belum selesai dimuat. Tunggu beberapa detik lalu coba lagi.");return;}
- localStorage.setItem("aiDramaGoogleApiKey",apiKey);
- driveTokenClient=google.accounts.oauth2.initTokenClient({client_id:GOOGLE_CLIENT_ID,scope:DRIVE_SCOPE,callback:async(tokenResponse)=>{
-  if(tokenResponse.error){driveMessage("Login Google gagal: "+tokenResponse.error);return;}
-  driveAccessToken=tokenResponse.access_token;openDriveFolderPicker(apiKey);
- }});
- driveMessage("Meminta izin membaca Google Drive...");
- driveTokenClient.requestAccessToken({prompt:"consent"});
+ requestDriveAccess((apiKey)=>openDriveFolderPicker(apiKey),document.getElementById("driveStatus"),"consent");
+}
+function loadPicker(statusElement,callback){
+ if(!window.gapi){statusElement.textContent="Google API belum siap. Tunggu beberapa detik, lalu tekan tombol lagi.";return;}
+ try{
+  gapi.load("picker",{
+   callback:()=>{try{callback();}catch(error){statusElement.textContent="Gagal membuka Google Drive Picker: "+error.message;}},
+   onerror:()=>{statusElement.textContent="Google Drive Picker gagal dimuat. Periksa koneksi internet dan refresh halaman.";},
+   timeout:10000,
+   ontimeout:()=>{statusElement.textContent="Google Drive Picker terlalu lama dimuat. Refresh halaman lalu coba lagi.";}
+  });
+ }catch(error){statusElement.textContent="Gagal memuat pemilih folder Google Drive: "+error.message;}
 }
 function openDriveFolderPicker(apiKey){
- gapi.load("picker",{callback:()=>{
+ const status=document.getElementById("driveStatus");
+ loadPicker(status,()=>{
   const view=new google.picker.DocsView(google.picker.ViewId.FOLDERS).setSelectFolderEnabled(true).setMimeTypes("application/vnd.google-apps.folder").setIncludeFolders(true);
   const picker=new google.picker.PickerBuilder().setDeveloperKey(apiKey).setAppId(GOOGLE_PROJECT_NUMBER).setOAuthToken(driveAccessToken).addView(view).setTitle("Pilih folder utama dubbing").setOrigin(window.location.origin).setCallback(handleDrivePicker).build();
   picker.setVisible(true);driveMessage("Pilih folder utama yang berisi folder-folder karakter.");
- }});
+ });
 }
 function pickCharacterPhotoFolder(){
- if(!driveAccessToken){driveMessage("Hubungkan Google Drive terlebih dahulu melalui tombol di bagian Dubbing.");return;}
- const apiKey=document.getElementById("driveApiKey").value.trim();
- gapi.load("picker",{callback:()=>{
-  const view=new google.picker.DocsView(google.picker.ViewId.FOLDERS).setSelectFolderEnabled(true).setMimeTypes("application/vnd.google-apps.folder").setIncludeFolders(true);
-  const picker=new google.picker.PickerBuilder().setDeveloperKey(apiKey).setAppId(GOOGLE_PROJECT_NUMBER).setOAuthToken(driveAccessToken).addView(view).setTitle("Pilih folder utama Foto Karakter").setOrigin(window.location.origin).setCallback(handlePhotoFolderPicker).build();
-  picker.setVisible(true);
- }});
+ const status=document.getElementById("magicPhotoStatus");
+ requestDriveAccess((apiKey)=>{
+  loadPicker(status,()=>{
+   const view=new google.picker.DocsView(google.picker.ViewId.FOLDERS).setSelectFolderEnabled(true).setMimeTypes("application/vnd.google-apps.folder").setIncludeFolders(true);
+   const picker=new google.picker.PickerBuilder().setDeveloperKey(apiKey).setAppId(GOOGLE_PROJECT_NUMBER).setOAuthToken(driveAccessToken).addView(view).setTitle("Pilih folder utama Foto Karakter").setOrigin(window.location.origin).setCallback(handlePhotoFolderPicker).build();
+   picker.setVisible(true);photoMessage("Pilih folder utama Foto Karakter yang berisi folder masing-masing peran.");
+  });
+ },status,"");
 }
 async function collectDriveImages(folderId,characterName,apiKey,depth=0){
  if(depth>8)return [];
@@ -302,9 +337,10 @@ async function collectDriveImages(folderId,characterName,apiKey,depth=0){
  return result;
 }
 async function handlePhotoFolderPicker(data){
- if(data.action!==google.picker.Action.PICKED)return;
+ if(data.action!==google.picker.Action.PICKED){photoMessage("Pemilihan folder foto dibatalkan. Belum ada perubahan pada data sebelumnya.");return;}
+ if(!driveAccessToken){photoMessage("Sesi Google Drive berakhir. Tekan Pilih folder Foto Karakter sekali lagi untuk memberi izin.");return;}
  const folder=data.docs&&data.docs[0];if(!folder)return;
- const apiKey=document.getElementById("driveApiKey").value.trim();
+ const apiKey=driveApiKey();
  const status=document.getElementById("magicPhotoStatus");status.textContent="Membaca folder foto karakter dan subfolder...";
  try{
   const images=await collectDriveImages(folder.id,folder.name,apiKey);

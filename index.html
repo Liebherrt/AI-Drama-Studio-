@@ -149,6 +149,7 @@ footer{text-align:center;color:#666;font-size:11px;padding:25px;border-top:1px s
 <div class="field"><label>Foto pemeran dari folder Google Drive</label><select id="geminiCharacterPhoto"><option value="">Muat folder Foto Karakter terlebih dahulu</option></select></div>
 <div class="field"><label>Nama karakter (opsional)</label><input id="geminiCharacterName" type="text" placeholder="Contoh: Ahmad Raka"></div>
 <div class="field"><label>Arahan desain</label><textarea id="geminiCharacterPrompt" style="min-height:90px">Ubah subjek foto menjadi karakter 3D film animasi keluarga berkualitas tinggi. Pertahankan identitas wajah, bentuk mata, hidung, rahang, warna kulit, usia visual, dan ciri khas orang pada foto. Buat satu lembar character turnaround bersih dengan empat tampilan full-body yang sama persis: depan, samping kiri, belakang, dan tampilan 3/4. Proporsi tubuh natural dan ramping, pakaian sopan sesuai foto, pose A-pose netral, pencahayaan studio, latar polos, tanpa tulisan, tanpa karakter tambahan. Konsistensi desain mutlak di semua tampilan.</textarea></div>
+<p class="muted" style="margin-top:10px"><b>Catatan biaya:</b> pemanggilan Gemini API berbeda dari langganan Gemini/Google AI. Model gambar API dapat menimbulkan biaya per gambar sesuai akun dan kuota. Studio akan meminta persetujuan sebelum mengirim foto; jangan lanjutkan bila Anda tidak menyetujui kemungkinan biaya.</p>
 <button id="geminiCharacterBtn" class="btn btn-gold" type="button" style="width:100%;margin-top:12px" onclick="generateGeminiCharacterSheet()">✦ BUAT REFERENSI KARAKTER 3D</button>
 <div id="geminiCharacterStatus" class="status">Menunggu foto karakter.</div>
 <div id="geminiCharacterResult" style="margin-top:12px"></div>
@@ -1120,6 +1121,7 @@ async function generateGeminiCharacterSheet(){
  const selected=document.getElementById("geminiCharacterPhoto").value;
  const photo=driveCharacterImages[Number(selected)];
  if(selected===""||!photo?.blob){status.textContent="Pilih foto karakter dari folder Google Drive terlebih dahulu.";return;}
+ if(!window.confirm("Gemini API dapat menimbulkan biaya terpisah dari langganan Gemini/Google AI. Estimasi harga model Gemini 2.5 Flash Image yang tercantum Google adalah sekitar US$0,039 per gambar; tarif dapat berubah. Lanjutkan hanya jika Anda menyetujui kemungkinan biaya API ini.\n\nBelum ada foto yang dikirim sebelum persetujuan ini.")){status.textContent="Dibatalkan. Tidak ada foto yang dikirim ke Gemini.";return;}
  const button=document.getElementById("geminiCharacterBtn");
  button.disabled=true;resultBox.replaceChildren();status.textContent="Mengirim foto ke Gemini untuk membuat lembar referensi empat sudut...";
  try{
